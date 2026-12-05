@@ -3,60 +3,90 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#0b0d17">
+<meta name="theme-color" content="#05070f">
 <title>SHAGGY MOVIE BOT | Pair</title>
 <link rel="icon" href="https://files.catbox.moe/7f7r72.jpg">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@400;600;700;800&family=JetBrains+Mono:wght@700&display=swap">
 <style>
-:root{--bg:#0b0d17;--card:#141828;--line:#242a44;--tx:#eef1ff;--mut:#98a2c8;--a:#7c5cff;--b:#00d4ff;--ok:#37d6a6;--bad:#ff5c7a;--warn:#ffb020}
+:root{--ink:#04060f;--ice:#e6f6ff;--mut:#a3b3dc;--violet:#8b7bff;--cyan:#5fe3ff;--ok:#4fe8b8;--bad:#ff7a94;--warn:#ffc04d;--edge:rgba(200,230,255,.2);--glass:linear-gradient(145deg,rgba(255,255,255,.11),rgba(255,255,255,.03))}
 *{box-sizing:border-box;margin:0;padding:0}
-body{background:radial-gradient(1200px 600px at 50% -10%,#1b1f3d 0,var(--bg) 60%) fixed;color:var(--tx);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans Sinhala",sans-serif;min-height:100vh}
-.wrap{max-width:880px;margin:0 auto;padding:28px 18px 60px}
-header{text-align:center;margin-bottom:26px}
-.logo{width:92px;height:92px;border-radius:50%;object-fit:cover;border:3px solid var(--a);box-shadow:0 0 28px rgba(124,92,255,.5)}
-h1{font-size:clamp(26px,5vw,38px);margin-top:12px;letter-spacing:.5px;background:linear-gradient(120deg,var(--a),var(--b));-webkit-background-clip:text;background-clip:text;color:transparent}
-.dev{color:var(--mut);font-size:14px;margin-top:2px}
-.pill{display:inline-flex;align-items:center;gap:8px;margin-top:12px;padding:5px 14px;border:1px solid var(--line);border-radius:99px;font-size:13px;color:var(--mut);background:rgba(255,255,255,.03)}
-.dot{width:9px;height:9px;border-radius:50%;background:var(--bad)}.dot.on{background:var(--ok);box-shadow:0 0 8px var(--ok)}
-.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:22px;margin-bottom:18px}
-h2{font-size:17px;margin-bottom:14px}
+html{scroll-behavior:smooth}
+body{color:var(--ice);font:16px/1.6 "Sora",system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans Sinhala",sans-serif;min-height:100vh;
+  background:radial-gradient(1000px 640px at 50% 34%,#161e55 0,rgba(22,30,85,0) 70%),linear-gradient(180deg,#05070f,#070b1e 55%,#04060f) fixed;background-color:var(--ink)}
+#crystal{position:fixed;inset:0;z-index:0;pointer-events:none;display:block}
+.wrap{position:relative;z-index:1;max-width:880px;margin:0 auto;padding:44px 18px 60px}
+header{text-align:center;margin-bottom:34px}
+.gem{width:96px;height:96px;margin:0 auto;border-radius:50%;padding:3px;background:conic-gradient(from 210deg,#8b7bff,#5fe3ff,#ffffff,#8b7bff);box-shadow:0 0 40px rgba(95,227,255,.35),0 0 90px rgba(139,123,255,.25)}
+.logo{display:block;width:100%;height:100%;border-radius:50%;object-fit:cover;border:3px solid #05070f;background:#05070f}
+h1{font-size:clamp(28px,6vw,46px);font-weight:800;margin-top:16px;letter-spacing:.02em;line-height:1.15;color:var(--ice);text-shadow:0 2px 14px rgba(3,6,20,.85),0 0 32px rgba(95,227,255,.35)}
+.dev{color:#cfdcff;font-size:14px;margin-top:6px;text-shadow:0 1px 8px rgba(3,6,20,.9),0 0 2px rgba(3,6,20,.9)}
+.pill{display:inline-flex;align-items:center;gap:9px;margin-top:16px;padding:7px 16px;border:1px solid var(--edge);border-radius:99px;font-size:13px;color:var(--ice);background:var(--glass);box-shadow:inset 0 1px 0 rgba(255,255,255,.22);-webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px)}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--bad);box-shadow:0 0 8px var(--bad)}.dot.on{background:var(--ok);box-shadow:0 0 10px var(--ok)}
+.card{position:relative;background:var(--glass);border:1px solid var(--edge);border-radius:22px;padding:24px;margin-bottom:20px;
+  -webkit-backdrop-filter:blur(20px) saturate(150%);backdrop-filter:blur(20px) saturate(150%);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.3),inset 0 -1px 0 rgba(120,160,255,.14),0 24px 60px rgba(0,0,8,.5)}
+.card::before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;background:linear-gradient(115deg,rgba(255,255,255,.16) 0,rgba(255,255,255,0) 30%)}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){.card{background:rgba(14,20,52,.9)}}
+h2{font-size:18px;font-weight:600;margin-bottom:14px;position:relative}
 label{display:block;color:var(--mut);font-size:14px;margin-bottom:6px}
-input{width:100%;padding:14px 16px;border-radius:12px;border:1px solid var(--line);background:#0e1120;color:var(--tx);font-size:17px;letter-spacing:1px}
-input:focus{outline:2px solid var(--b);border-color:transparent}
-button{cursor:pointer;border:0;border-radius:12px;padding:14px 18px;font-weight:700;font-size:16px;color:#0b0d17;background:linear-gradient(120deg,var(--a),var(--b));width:100%;margin-top:12px}
-button:disabled{opacity:.55;cursor:wait}
+input{width:100%;padding:14px 16px;border-radius:14px;border:1px solid var(--edge);background:rgba(3,6,20,.55);color:var(--ice);font:inherit;font-size:17px;letter-spacing:1px;box-shadow:inset 0 2px 8px rgba(0,0,0,.35)}
+input::placeholder{color:rgba(163,179,220,.55)}
+input:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+button{cursor:pointer;border:0;border-radius:14px;padding:14px 18px;font:inherit;font-weight:700;font-size:16px;color:#041030;width:100%;margin-top:12px;
+  background:linear-gradient(180deg,rgba(255,255,255,.55),rgba(255,255,255,0) 52%),linear-gradient(120deg,#9fb0ff,#5fe3ff);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.75),0 10px 28px rgba(95,227,255,.25);transition:transform .15s,box-shadow .15s}
+button:hover{transform:translateY(-1px);box-shadow:inset 0 1px 0 rgba(255,255,255,.75),0 14px 34px rgba(95,227,255,.38)}
+button:active{transform:translateY(0)}
+button:focus-visible{outline:2px solid #fff;outline-offset:2px}
+button:disabled{opacity:.55;cursor:wait;transform:none}
 .hint{color:var(--mut);font-size:13px;margin-top:8px}
 #out{display:none;text-align:center}
-.code{font:700 clamp(30px,8vw,46px) ui-monospace,Menlo,Consolas,monospace;letter-spacing:6px;padding:16px;border-radius:14px;background:#0e1120;border:1px dashed var(--a);margin:10px 0}
-.btn2{background:transparent;color:var(--tx);border:1px solid var(--line);margin-top:8px}
+.code{font:700 clamp(30px,8vw,46px) "JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;letter-spacing:6px;padding:18px;border-radius:16px;background:rgba(3,6,20,.6);border:1px dashed rgba(139,123,255,.75);margin:10px 0;color:#fff;text-shadow:0 0 18px rgba(95,227,255,.55)}
+.btn2{background:var(--glass);color:var(--ice);border:1px solid var(--edge);margin-top:8px;box-shadow:inset 0 1px 0 rgba(255,255,255,.22)}
+.btn2:hover{box-shadow:inset 0 1px 0 rgba(255,255,255,.3),0 10px 26px rgba(139,123,255,.28)}
 .msg{margin-top:12px;font-size:14px}.msg.err{color:var(--bad)}.msg.ok{color:var(--ok)}
-ol{padding-left:20px;color:var(--mut);font-size:14px}ol li{margin:4px 0}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-bottom:14px}
-.tile{background:#0e1120;border:1px solid var(--line);border-radius:12px;padding:12px;text-align:center}
-.tile b{display:block;font-size:22px}.tile span{color:var(--mut);font-size:12px}
+ol{padding-left:20px;color:var(--mut);font-size:14px}ol li{margin:5px 0}ol b{color:var(--ice);font-weight:600}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-bottom:16px}
+.tile{background:rgba(3,6,20,.45);border:1px solid var(--edge);border-radius:14px;padding:12px;text-align:center;box-shadow:inset 0 1px 0 rgba(255,255,255,.12)}
+.tile b{display:block;font-size:22px;font-weight:700;color:#fff;text-shadow:0 0 14px rgba(95,227,255,.35)}.tile span{color:var(--mut);font-size:12px}
 .cols{display:grid;grid-template-columns:1fr 1fr;gap:14px}@media(max-width:640px){.cols{grid-template-columns:1fr}}
 table{width:100%;border-collapse:collapse;font-size:13px}
-th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}th{color:var(--mut);font-weight:600}
+th,td{text-align:left;padding:7px 8px;border-bottom:1px solid rgba(200,230,255,.12)}th{color:var(--mut);font-weight:600}
 .wrapx{overflow-x:auto}
 .s2{color:var(--ok)}.s3{color:var(--warn)}.s4,.s5{color:var(--bad)}
-.bar{height:8px;border-radius:99px;background:#0e1120;overflow:hidden;margin:3px 0 9px}.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--a),var(--b))}
-footer{text-align:center;color:var(--mut);font-size:13px;margin-top:26px}
+.bar{height:8px;border-radius:99px;background:rgba(3,6,20,.6);overflow:hidden;margin:3px 0 9px;box-shadow:inset 0 1px 3px rgba(0,0,0,.5)}.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--violet),var(--cyan));box-shadow:0 0 10px rgba(95,227,255,.5)}
+.sw{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 0;border-bottom:1px solid rgba(200,230,255,.12)}
+.sw:last-child{border-bottom:0}.sw b{display:block;font-size:15px;font-weight:600}.sw small{color:var(--mut);font-size:12.5px}.sw em{color:var(--warn);font-size:12px;font-style:normal}
+.tg{position:relative;flex:none;width:52px;height:30px;border-radius:99px;border:1px solid var(--edge);padding:0;margin:0;cursor:pointer;transition:background .2s,box-shadow .2s;
+  background:rgba(255,255,255,.1);box-shadow:inset 0 2px 6px rgba(0,0,0,.45);color:inherit}
+.tg:hover{transform:none;box-shadow:inset 0 2px 6px rgba(0,0,0,.45)}
+.tg::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:radial-gradient(circle at 32% 28%,#fff,#bfe9ff 60%,#8fb4ff);box-shadow:0 2px 6px rgba(0,0,0,.5);transition:left .2s}
+.tg.on{background:linear-gradient(120deg,#4fe8b8,#5fe3ff);box-shadow:inset 0 1px 0 rgba(255,255,255,.5),0 0 16px rgba(79,232,184,.45)}.tg.on:hover{box-shadow:inset 0 1px 0 rgba(255,255,255,.5),0 0 16px rgba(79,232,184,.45)}.tg.on::after{left:25px}
+.gh{color:var(--cyan);font-size:14px;font-weight:600;margin:18px 0 2px}
+.nav{text-align:center;margin-top:10px;font-size:14px}.nav a{color:var(--cyan);text-decoration:none;padding:6px 10px;border-radius:8px}.nav a:hover{text-decoration:underline}.nav a:focus-visible{outline:2px solid var(--cyan)}
+footer{text-align:center;color:var(--mut);font-size:13px;margin-top:28px}
+@media(prefers-reduced-motion:reduce){button,.tg,.tg::after{transition:none}html{scroll-behavior:auto}}
 </style>
 </head>
 <body>
+<canvas id="crystal" aria-hidden="true"></canvas>
 <div class="wrap">
   <header>
-    <img class="logo" src="https://files.catbox.moe/7f7r72.jpg" alt="logo">
+    <div class="gem"><img class="logo" src="https://files.catbox.moe/7f7r72.jpg" alt="SHAGGY MOVIE BOT logo"></div>
     <h1>SHAGGY MOVIE BOT</h1>
     <div class="dev">DEV BY NETHUM AKASH</div>
     <div class="pill"><span class="dot" id="dot"></span><span id="pill">checking…</span></div>
   </header>
 
+  <div id="mainView">
   <section class="card">
-    <h2>🔗 Pair your WhatsApp</h2>
+    <h2>Pair your WhatsApp</h2>
     <label for="num">WhatsApp number (with country code, no + or spaces)</label>
     <input id="num" type="tel" inputmode="numeric" placeholder="94771234567" autocomplete="off">
     <button id="go">Get pairing code</button>
-    <div class="msg" id="msg"></div>
+    <div class="msg" id="msg" role="status"></div>
     <div id="out">
       <div class="hint">Your pairing code</div>
       <div class="code" id="code">----</div>
@@ -70,7 +100,7 @@ footer{text-align:center;color:var(--mut);font-size:13px;margin-top:26px}
   </section>
 
   <section class="card">
-    <h2>📊 Live request analyzer</h2>
+    <h2>Live request analyzer</h2>
     <div class="grid">
       <div class="tile"><b id="a-total">0</b><span>Total requests</span></div>
       <div class="tile"><b id="a-rpm">0</b><span>Per minute</span></div>
@@ -86,6 +116,27 @@ footer{text-align:center;color:var(--mut);font-size:13px;margin-top:26px}
     <h2 style="font-size:14px;margin-top:14px">Recent requests</h2>
     <div class="wrapx"><table><thead><tr><th>Time</th><th>Method</th><th>Path</th><th>Status</th><th>ms</th></tr></thead><tbody id="recent"></tbody></table></div>
   </section>
+
+  <div class="nav"><a href="/setting">Bot settings</a></div>
+  </div>
+
+  <div id="setView" style="display:none">
+    <section class="card" id="loginBox">
+      <h2>Bot settings</h2>
+      <label for="sn">Paired WhatsApp number</label>
+      <input id="sn" type="tel" inputmode="numeric" placeholder="94771234567" autocomplete="off">
+      <label for="sk" style="margin-top:12px">Admin key (ADMIN_KEY from .env)</label>
+      <input id="sk" type="password" placeholder="••••••••" autocomplete="off">
+      <button id="sl">Open settings</button>
+      <div class="msg" id="smsg" role="status"></div>
+    </section>
+    <section class="card" id="panel" style="display:none">
+      <h2>Settings <span class="hint" id="who"></span></h2>
+      <div id="list"></div>
+      <div class="msg" id="pmsg" role="status"></div>
+    </section>
+    <div class="nav"><a href="/">← Back to pairing</a></div>
+  </div>
 
   <footer>© SHAGGY MOVIE BOT • DEV BY NETHUM AKASH</footer>
 </div>
@@ -123,12 +174,47 @@ $('copy').onclick=function(){
   setTimeout(function(){$('copy').textContent='Copy code'},1800);
 };
 
+/* ---------- settings panel (/setting) ---------- */
+var SET=location.pathname.replace(/\/+$/,'')==='/setting';
+if(SET){$('mainView').style.display='none';$('setView').style.display='block';document.title='SHAGGY MOVIE BOT | Settings'}
+var sNum='',sKey='',defs=[];
+function paint(d){
+  defs=d.defs;$('who').textContent='• '+sNum+(d.online?' (online)':' (offline)');
+  var g='',h='';
+  d.defs.forEach(function(x){
+    if(x.group!==g){g=x.group;h+='<div class="gh">'+esc(g)+'</div>'}
+    h+='<div class="sw"><div><b>'+esc(x.label)+'</b><small>'+esc(x.desc)+'</small>'+(x.warn?'<br><em>⚠ '+esc(x.warn)+'</em>':'')+'</div><button class="tg'+(d.values[x.key]?' on':'')+'" data-k="'+x.key+'" aria-label="'+esc(x.label)+'" aria-pressed="'+(!!d.values[x.key])+'"></button></div>';
+  });
+  $('list').innerHTML=h;
+}
+function sapi(method,body){
+  return fetch('/code/settings'+(method==='GET'?'?number='+sNum:''),{method:method,headers:{'x-admin-key':sKey,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined})
+  .then(function(r){return r.json().then(function(d){return{ok:r.ok,d:d}})});
+}
+$('sl').onclick=function(){
+  sNum=$('sn').value.replace(/\D/g,'');sKey=$('sk').value;var m=$('smsg');m.className='msg';m.textContent='';
+  if(sNum.length<9||!sKey){m.className='msg err';m.textContent='Enter the number and the admin key.';return}
+  sapi('GET').then(function(x){
+    if(!x.ok){m.className='msg err';m.textContent=x.d.error||'Failed.';return}
+    $('loginBox').style.display='none';$('panel').style.display='block';paint(x.d);
+  }).catch(function(){m.className='msg err';m.textContent='Could not reach the server.'});
+};
+$('list').onclick=function(e){
+  var b=e.target.closest?e.target.closest('.tg'):null;if(!b)return;
+  var k=b.getAttribute('data-k'),on=!b.classList.contains('on'),ch={};ch[k]=on;
+  b.classList.toggle('on',on);$('pmsg').textContent='Saving…';$('pmsg').className='msg';
+  sapi('POST',{number:sNum,changes:ch}).then(function(x){
+    if(!x.ok){b.classList.toggle('on',!on);$('pmsg').className='msg err';$('pmsg').textContent=x.d.error||'Save failed.';return}
+    paint(x.d);$('pmsg').className='msg ok';$('pmsg').textContent='Saved ✓';
+  }).catch(function(){b.classList.toggle('on',!on);$('pmsg').className='msg err';$('pmsg').textContent='Could not reach the server.'});
+};
+
 /* ---------- status + analyzer ---------- */
 function refresh(){
   var t0=performance.now();
   fetch('/analytics',{cache:'no-store'}).then(function(r){return r.json()}).then(function(a){
     var ms=Math.round(performance.now()-t0);
-    $('dot').className='dot on';$('pill').textContent='Online • '+a.bots+' bot(s) • '+ms+' ms';
+    $('dot').className='dot on';$('pill').textContent='Online: '+a.bots+(a.bots===1?' bot, ':' bots, ')+ms+' ms';
     $('a-total').textContent=a.total;$('a-rpm').textContent=a.rpm;$('a-uniq').textContent=a.unique;
     $('a-avg').textContent=a.avgMs+' ms';$('a-bots').textContent=a.bots;$('a-up').textContent=up(a.uptime);
     var max=a.top.length?a.top[0].count:1;
@@ -139,6 +225,101 @@ function refresh(){
   }).catch(function(){$('dot').className='dot';$('pill').textContent='Offline'});
 }
 refresh();setInterval(refresh,5000);
+</script>
+<script>
+/* ---------- crystal ball: faceted 3D gem sphere, one full 360° turn every 28 s ---------- */
+(function(){
+  var cv=document.getElementById('crystal'),g=cv.getContext('2d');
+  var reduce=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var W=0,H=0,D=1,TURN=28;                                  // seconds per 360° rotation
+  function size(){D=Math.min(window.devicePixelRatio||1,2);W=window.innerWidth;H=window.innerHeight;
+    cv.width=Math.round(W*D);cv.height=Math.round(H*D);cv.style.width=W+'px';cv.style.height=H+'px';g.setTransform(D,0,0,D,0,0)}
+  function nrm(v){var l=Math.sqrt(v[0]*v[0]+v[1]*v[1]+v[2]*v[2])||1;return[v[0]/l,v[1]/l,v[2]/l]}
+  function sub(m){var v=m.v.slice(),f=[],c={};
+    function mid(a,b){var k=a<b?a+'_'+b:b+'_'+a;if(c[k]!==undefined)return c[k];
+      v.push(nrm([(v[a][0]+v[b][0])/2,(v[a][1]+v[b][1])/2,(v[a][2]+v[b][2])/2]));return(c[k]=v.length-1)}
+    m.f.forEach(function(t){var a=mid(t[0],t[1]),b=mid(t[1],t[2]),d=mid(t[2],t[0]);f.push([t[0],a,d],[t[1],b,a],[t[2],d,b],[a,b,d])});
+    return{v:v,f:f}}
+  function ico(n,jit){
+    var t=(1+Math.sqrt(5))/2;
+    var m={v:[[-1,t,0],[1,t,0],[-1,-t,0],[1,-t,0],[0,-1,t],[0,1,t],[0,-1,-t],[0,1,-t],[t,0,-1],[t,0,1],[-t,0,-1],[-t,0,1]].map(nrm),
+      f:[[0,11,5],[0,5,1],[0,1,7],[0,7,10],[0,10,11],[1,5,9],[5,11,4],[11,10,2],[10,7,6],[7,1,8],[3,9,4],[3,4,2],[3,2,6],[3,6,8],[3,8,9],[4,9,5],[2,4,11],[6,2,10],[8,6,7],[9,8,1]]};
+    for(var i=0;i<n;i++)m=sub(m);
+    // tiny deterministic radius jitter = cut-gem irregularity
+    m.v=m.v.map(function(p,i){var r=1+jit*Math.sin(i*12.9898)*Math.cos(i*4.1414);return[p[0]*r,p[1]*r,p[2]*r]});
+    return m}
+  var OUT=ico(1,.055),CORE=ico(0,0);
+  var L=nrm([-.55,.75,.65]);
+  var px=0,py=0,tx=0,ty=0;
+  window.addEventListener('pointermove',function(e){tx=(e.clientX/W-.5);ty=(e.clientY/H-.5)},{passive:true});
+
+  function xf(p,ay,ax){                                      // rotate Y (spin) then X (tilt)
+    var c=Math.cos(ay),s=Math.sin(ay),x=p[0]*c+p[2]*s,z=-p[0]*s+p[2]*c,y=p[1];
+    c=Math.cos(ax);s=Math.sin(ax);var y2=y*c-z*s,z2=y*s+z*c;return[x,y2,z2]}
+  function faces(m,sc,ay,ax,cx,cy,R){
+    var P=m.v.map(function(p){var q=xf([p[0]*sc,p[1]*sc,p[2]*sc],ay,ax),k=3.4/(3.4-q[2]);return{x:cx+q[0]*R*k,y:cy-q[1]*R*k,z:q[2]}});
+    return m.f.map(function(t){
+      var a=P[t[0]],b=P[t[1]],c=P[t[2]];
+      var A=xf(m.v[t[0]],ay,ax),B=xf(m.v[t[1]],ay,ax),C=xf(m.v[t[2]],ay,ax);
+      var u=[B[0]-A[0],B[1]-A[1],B[2]-A[2]],w=[C[0]-A[0],C[1]-A[1],C[2]-A[2]];
+      var n=nrm([u[1]*w[2]-u[2]*w[1],u[2]*w[0]-u[0]*w[2],u[0]*w[1]-u[1]*w[0]]);
+      var ce=[A[0]+B[0]+C[0],A[1]+B[1]+C[1],A[2]+B[2]+C[2]];
+      if(n[0]*ce[0]+n[1]*ce[1]+n[2]*ce[2]<0)n=[-n[0],-n[1],-n[2]];   // always point outward
+      return{a:a,b:b,c:c,n:n,z:(a.z+b.z+c.z)/3}})}
+  function tri(f){g.beginPath();g.moveTo(f.a.x,f.a.y);g.lineTo(f.b.x,f.b.y);g.lineTo(f.c.x,f.c.y);g.closePath()}
+  function mix(a,b,t){return[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t]}
+
+  function draw(t){
+    px+=(tx-px)*.05;py+=(ty-py)*.05;
+    g.clearRect(0,0,W,H);
+    var R=Math.min(W*.58,Math.min(W,H)*.33),cx=W/2,cy=Math.min(H*.40,H/2),
+        ay=reduce?.7:(t/1000)*(Math.PI*2/TURN)+px*.5,ax=.42+py*.35;
+
+    // halo behind the ball
+    var h=g.createRadialGradient(cx,cy,R*.25,cx,cy,R*1.7);
+    h.addColorStop(0,'rgba(120,110,255,.30)');h.addColorStop(.5,'rgba(60,200,255,.10)');h.addColorStop(1,'rgba(0,0,0,0)');
+    g.fillStyle=h;g.fillRect(0,0,W,H);
+
+    var VIO=[139,123,255],CYA=[95,227,255],WHT=[255,255,255];
+    var fo=faces(OUT,1,ay,ax,cx,cy,R);
+
+    // 1) far side of the crystal (seen through the glass)
+    g.lineJoin='round';g.lineWidth=1;
+    fo.filter(function(f){return f.n[2]<=0}).sort(function(a,b){return a.z-b.z}).forEach(function(f){
+      tri(f);g.fillStyle='rgba(80,70,200,'+(.05+.05*(1-Math.abs(f.n[2])))+')';g.fill();
+      g.strokeStyle='rgba(150,190,255,.14)';g.stroke()});
+
+    // 2) inner core spinning the other way (refraction depth)
+    var fc=faces(CORE,.5,-ay*1.7,ax*.6,cx,cy,R);
+    g.globalCompositeOperation='lighter';
+    fc.sort(function(a,b){return a.z-b.z}).forEach(function(f){
+      var d=Math.max(0,f.n[0]*L[0]+f.n[1]*L[1]+f.n[2]*L[2]),col=mix(VIO,CYA,d);
+      tri(f);g.fillStyle='rgba('+col.map(Math.round).join(',')+','+(.07+.20*d)+')';g.fill();
+      g.strokeStyle='rgba(190,235,255,'+(.22+.3*d)+')';g.stroke()});
+    g.globalCompositeOperation='source-over';
+
+    // 3) near side: glassy facets, light + specular + bright rims
+    fo.filter(function(f){return f.n[2]>0}).sort(function(a,b){return a.z-b.z}).forEach(function(f){
+      var d=Math.max(0,f.n[0]*L[0]+f.n[1]*L[1]+f.n[2]*L[2]),rim=1-f.n[2],
+          spec=Math.pow(d,10),col=mix(mix(VIO,CYA,f.n[1]*.5+.5),WHT,Math.min(1,spec*.9));
+      tri(f);g.fillStyle='rgba('+col.map(Math.round).join(',')+','+Math.min(.5,.07+.16*d+.12*rim+.3*spec)+')';g.fill();
+      g.strokeStyle='rgba(215,242,255,'+(.16+.3*d+.16*rim)+')';g.lineWidth=1;g.stroke()});
+
+    // 4) sparkles on the brightest near vertices
+    OUT.v.forEach(function(p,i){
+      var q=xf(p,ay,ax);if(q[2]<.25)return;
+      var s=Math.max(0,q[0]*L[0]+q[1]*L[1]+q[2]*L[2]);if(s<.9)return;
+      var k=3.4/(3.4-q[2]),x=cx+q[0]*R*k,y=cy-q[1]*R*k,r=(s-.9)*10*R*.05+2;
+      g.fillStyle='rgba(255,255,255,.9)';g.beginPath();g.moveTo(x,y-r*2);g.lineTo(x+r*.35,y-r*.35);g.lineTo(x+r*2,y);g.lineTo(x+r*.35,y+r*.35);g.lineTo(x,y+r*2);g.lineTo(x-r*.35,y+r*.35);g.lineTo(x-r*2,y);g.lineTo(x-r*.35,y-r*.35);g.closePath();g.fill()});
+  }
+
+  var raf=0;
+  function loop(t){draw(t);raf=requestAnimationFrame(loop)}
+  function start(){cancelAnimationFrame(raf);if(reduce){draw(0)}else{raf=requestAnimationFrame(loop)}}
+  window.addEventListener('resize',function(){size();if(reduce)draw(0)});
+  document.addEventListener('visibilitychange',function(){if(document.hidden)cancelAnimationFrame(raf);else start()});
+  size();start();
+})();
 </script>
 </body>
 </html>
