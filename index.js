@@ -90,7 +90,7 @@ app.get('/healthz', (req, res) => res.json({ ok: true }));
 // ---------- Routes ----------
 app.use(express.json({ limit: '100kb' }));
 app.use('/code', pairRouter);
-app.get(['/', '/pair'], (req, res) => res.sendFile(path.join(__dir, 'main.html')));
+app.get(['/', '/pair', '/setting'], (req, res) => res.sendFile(path.join(__dir, 'main.html')));
 
 app.use((req, res) => res.status(404).json({ error: 'Not found' }));
 
