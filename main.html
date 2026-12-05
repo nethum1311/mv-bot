@@ -67,6 +67,26 @@ th,td{text-align:left;padding:7px 8px;border-bottom:1px solid rgba(200,230,255,.
 .gh{color:var(--cyan);font-size:14px;font-weight:600;margin:18px 0 2px}
 .nav{text-align:center;margin-top:10px;font-size:14px}.nav a{color:var(--cyan);text-decoration:none;padding:6px 10px;border-radius:8px}.nav a:hover{text-decoration:underline}.nav a:focus-visible{outline:2px solid var(--cyan)}
 footer{text-align:center;color:var(--mut);font-size:13px;margin-top:28px}
+textarea{width:100%;padding:12px 14px;border-radius:14px;border:1px solid var(--edge);background:rgba(3,6,20,.55);color:var(--ice);font:inherit;font-size:15px;line-height:1.5;resize:vertical;min-height:96px;box-shadow:inset 0 2px 8px rgba(0,0,0,.35)}
+textarea:focus-visible{outline:2px solid var(--cyan);outline-offset:2px}
+button.sm{width:auto;margin:0;padding:9px 16px;font-size:14px;border-radius:12px}
+.phead{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px}.phead h2{margin:0}
+.tabs{display:flex;gap:8px;margin:12px 0 16px;flex-wrap:wrap}
+.tab{width:auto;margin:0;padding:9px 16px;font-size:14px;border-radius:99px;color:var(--mut);background:rgba(3,6,20,.45);border:1px solid var(--edge);box-shadow:none}
+.tab:hover{transform:none;box-shadow:none;color:var(--ice)}
+.tab.on{color:#041030;background:linear-gradient(120deg,#9fb0ff,#5fe3ff);border-color:transparent}
+.fld{padding:14px 0;border-bottom:1px solid rgba(200,230,255,.12)}.fld:last-of-type{border-bottom:0}
+.fld b{display:block;font-size:15px;font-weight:600}.fld small{display:block;color:var(--mut);font-size:12.5px;margin:2px 0 8px}
+.row{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}
+.pvbox{margin-top:16px;padding:16px;border-radius:16px;background:rgba(3,6,20,.5);border:1px solid var(--edge)}
+.pvbox h3{font-size:13px;color:var(--mut);font-weight:600;margin-bottom:10px}
+.pv{max-width:420px;padding:10px 12px;border-radius:12px 12px 12px 4px;background:#12362f;color:#e9fff7;font-size:14px;line-height:1.5;word-break:break-word;box-shadow:0 4px 14px rgba(0,0,0,.35)}
+.pv .q{margin-top:8px;padding:6px 10px;border-left:3px solid var(--ok);background:rgba(255,255,255,.07);border-radius:4px;font-size:13px;color:#cdeee3}
+.mgcur{display:flex;align-items:center;gap:10px;padding:14px;border-radius:14px;background:rgba(3,6,20,.45);border:1px solid var(--edge);margin-bottom:14px}
+.mgcur b{font-size:16px}.mgcur small{color:var(--mut)}
+.cmds{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
+.cmd{background:rgba(3,6,20,.45);border:1px solid var(--edge);border-radius:14px;padding:12px 14px;box-shadow:inset 0 1px 0 rgba(255,255,255,.12)}
+.cmd b{display:block;font-size:14px;color:var(--cyan);margin-bottom:2px}.cmd span{color:var(--mut);font-size:12.5px}
 @media(prefers-reduced-motion:reduce){button,.tg,.tg::after{transition:none}html{scroll-behavior:auto}}
 </style>
 </head>
@@ -117,6 +137,20 @@ footer{text-align:center;color:var(--mut);font-size:13px;margin-top:28px}
     <div class="wrapx"><table><thead><tr><th>Time</th><th>Method</th><th>Path</th><th>Status</th><th>ms</th></tr></thead><tbody id="recent"></tbody></table></div>
   </section>
 
+  <section class="card">
+    <h2>What the bot can do</h2>
+    <div class="cmds">
+      <div class="cmd"><b>.movie &lt;name&gt;</b><span>Search 7 Sinhala-sub sites, pick a number, get the file</span></div>
+      <div class="cmd"><b>.yt &lt;name / link&gt;</b><span>YouTube video or audio in any quality</span></div>
+      <div class="cmd"><b>.apk &lt;app&gt;</b><span>Search &amp; download APKMody apps</span></div>
+      <div class="cmd"><b>.moviesend &lt;group link&gt;</b><span>Set your movie group (owner)</span></div>
+      <div class="cmd"><b>.send &lt;movie&gt;</b><span>Post poster + file straight to the movie group (owner)</span></div>
+      <div class="cmd"><b>.setting</b><span>Number-reply settings menu in WhatsApp (owner)</span></div>
+      <div class="cmd"><b>Status view &amp; react</b><span>Auto view / like contacts' statuses</span></div>
+      <div class="cmd"><b>Anti delete / edit / link</b><span>Recover deleted &amp; edited messages</span></div>
+    </div>
+  </section>
+
   <div class="nav"><a href="/setting">Bot settings</a></div>
   </div>
 
@@ -131,8 +165,31 @@ footer{text-align:center;color:var(--mut);font-size:13px;margin-top:28px}
       <div class="msg" id="smsg" role="status"></div>
     </section>
     <section class="card" id="panel" style="display:none">
-      <h2>Settings <span class="hint" id="who"></span></h2>
-      <div id="list"></div>
+      <div class="phead"><h2>Settings <span class="hint" id="who"></span></h2><button class="btn2 sm" id="logout">Log out</button></div>
+      <div class="tabs" id="tabs" role="tablist">
+        <button class="tab on" data-t="tg" role="tab">Switches</button>
+        <button class="tab" data-t="tx" role="tab">Text &amp; Branding</button>
+        <button class="tab" data-t="mg" role="tab">Movie group</button>
+      </div>
+
+      <div id="tab-tg">
+        <input id="flt" type="search" placeholder="Search settings…" autocomplete="off" aria-label="Search settings" style="letter-spacing:0;font-size:15px">
+        <div id="list"></div>
+      </div>
+
+      <div id="tab-tx" style="display:none">
+        <div id="texts"></div>
+        <div class="pvbox"><h3>Live preview — movie file caption</h3><div class="pv" id="pv"></div></div>
+      </div>
+
+      <div id="tab-mg" style="display:none">
+        <div class="mgcur"><div style="flex:1"><small>Current movie group</small><br><b id="mgcur">Not set</b></div><button class="btn2 sm" id="mgrm" style="display:none">Remove</button></div>
+        <label for="mglink">WhatsApp group invite link</label>
+        <input id="mglink" type="url" placeholder="https://chat.whatsapp.com/XXXXXXXXXXXX" autocomplete="off" style="letter-spacing:0;font-size:15px">
+        <button id="mgset">Set movie group</button>
+        <div class="hint">The bot joins the group if it isn't a member yet. Then in WhatsApp send <b>.send avatar</b> — pick the movie as usual and the poster post + file go to this group.</div>
+      </div>
+
       <div class="msg" id="pmsg" role="status"></div>
     </section>
     <div class="nav"><a href="/">← Back to pairing</a></div>
@@ -177,37 +234,115 @@ $('copy').onclick=function(){
 /* ---------- settings panel (/setting) ---------- */
 var SET=location.pathname.replace(/\/+$/,'')==='/setting';
 if(SET){$('mainView').style.display='none';$('setView').style.display='block';document.title='SHAGGY MOVIE BOT | Settings'}
-var sNum='',sKey='',defs=[];
-function paint(d){
-  defs=d.defs;$('who').textContent='• '+sNum+(d.online?' (online)':' (offline)');
-  var g='',h='';
-  d.defs.forEach(function(x){
-    if(x.group!==g){g=x.group;h+='<div class="gh">'+esc(g)+'</div>'}
-    h+='<div class="sw"><div><b>'+esc(x.label)+'</b><small>'+esc(x.desc)+'</small>'+(x.warn?'<br><em>⚠ '+esc(x.warn)+'</em>':'')+'</div><button class="tg'+(d.values[x.key]?' on':'')+'" data-k="'+x.key+'" aria-label="'+esc(x.label)+'" aria-pressed="'+(!!d.values[x.key])+'"></button></div>';
-  });
-  $('list').innerHTML=h;
-}
-function sapi(method,body){
-  return fetch('/code/settings'+(method==='GET'?'?number='+sNum:''),{method:method,headers:{'x-admin-key':sKey,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined})
+var sNum='',sKey='',cur=null,filt='';
+function say(t,c){var m=$('pmsg');m.className='msg'+(c?' '+c:'');m.textContent=t||''}
+function req(method,path,body){
+  return fetch(path+(method==='GET'?'?number='+sNum:''),{method:method,headers:{'x-admin-key':sKey,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined})
   .then(function(r){return r.json().then(function(d){return{ok:r.ok,d:d}})});
 }
-$('sl').onclick=function(){
-  sNum=$('sn').value.replace(/\D/g,'');sKey=$('sk').value;var m=$('smsg');m.className='msg';m.textContent='';
+function sapi(method,body){return req(method,'/code/settings',body)}
+function wa(s){return esc(s).replace(/\*([^*\n]+)\*/g,'<b>$1</b>').replace(/(^|\s)_([^_\n]+)_(?=\s|$|[.,!?])/g,'$1<i>$2</i>').replace(/\n/g,'<br>')}
+
+function paintToggles(){
+  var g='',h='',q=filt.toLowerCase();
+  cur.defs.forEach(function(x){
+    if(q&&(x.label+' '+x.desc+' '+x.group).toLowerCase().indexOf(q)<0)return;
+    if(x.group!==g){g=x.group;h+='<div class="gh">'+esc(g)+'</div>'}
+    h+='<div class="sw"><div><b>'+esc(x.label)+'</b><small>'+esc(x.desc)+'</small>'+(x.warn?'<br><em>⚠ '+esc(x.warn)+'</em>':'')+'</div><button class="tg'+(cur.values[x.key]?' on':'')+'" data-k="'+x.key+'" aria-label="'+esc(x.label)+'" aria-pressed="'+(!!cur.values[x.key])+'"></button></div>';
+  });
+  $('list').innerHTML=h||'<div class="hint">No settings match “'+esc(filt)+'”.</div>';
+}
+function paintTexts(){
+  var h='';
+  cur.texts.forEach(function(t){
+    var v=cur.values[t.key]||'',big=t.key==='MOVIE_CAPTION';
+    h+='<div class="fld" data-k="'+t.key+'"><b>'+esc(t.label)+'</b><small>'+esc(t.hint)+'</small>'+
+      (big?'<textarea class="in" rows="5" placeholder="default">'+esc(v)+'</textarea>':'<input class="in" type="text" value="'+esc(v)+'" placeholder="default" autocomplete="off" style="letter-spacing:0;font-size:15px">')+
+      '<div class="row"><button class="sm" data-act="save">Save</button><button class="btn2 sm" data-act="reset">Reset to default</button></div></div>';
+  });
+  $('texts').innerHTML=h;
+}
+function tval(k){var el=document.querySelector('#texts [data-k="'+k+'"] .in');return el?el.value.trim():String(cur.values[k]||'')}
+function preview(){
+  if(!cur)return;
+  var bot=tval('BOT_NAME')||cur.info.botDefault,dev=cur.info.dev;
+  var foot=tval('MOVIE_FOOTER')||tval('FOOTER')||(bot+' • DEV BY '+dev);
+  var tpl=tval('MOVIE_CAPTION')||cur.info.defaultCaption;
+  var v={title:'Avatar',year:'(2009)',quality:'720p',size:'1.20 GB',source:'CineSubz',bot:bot,dev:dev};
+  var cap=tpl.replace(/\{(\w+)\}/g,function(m,k){return k in v?v[k]:m}).trim();
+  $('pv').innerHTML=wa(cap)+'<div class="q">'+esc(foot)+'</div>';
+}
+function paintHead(){$('who').textContent='• '+sNum+(cur.online?' (online)':' (offline)')}
+function paintGroup(){var g=cur.info.movieGroup;$('mgcur').textContent=g||'Not set';$('mgrm').style.display=g?'':'none'}
+function paint(d,full){cur=d;paintHead();paintToggles();paintGroup();if(full)paintTexts();preview()}
+
+function doLogin(){
+  var m=$('smsg');m.className='msg';m.textContent='';
   if(sNum.length<9||!sKey){m.className='msg err';m.textContent='Enter the number and the admin key.';return}
   sapi('GET').then(function(x){
-    if(!x.ok){m.className='msg err';m.textContent=x.d.error||'Failed.';return}
-    $('loginBox').style.display='none';$('panel').style.display='block';paint(x.d);
+    if(!x.ok){m.className='msg err';m.textContent=x.d.error||'Failed.';try{sessionStorage.removeItem('shaggyAdmin')}catch(e){}return}
+    try{sessionStorage.setItem('shaggyAdmin',JSON.stringify({n:sNum,k:sKey}));localStorage.setItem('shaggyNum',sNum)}catch(e){}
+    $('loginBox').style.display='none';$('panel').style.display='block';paint(x.d,true);
   }).catch(function(){m.className='msg err';m.textContent='Could not reach the server.'});
+}
+$('sl').onclick=function(){sNum=$('sn').value.replace(/\D/g,'');sKey=$('sk').value;doLogin()};
+$('sk').onkeydown=function(e){if(e.key==='Enter')$('sl').onclick()};
+$('logout').onclick=function(){try{sessionStorage.removeItem('shaggyAdmin')}catch(e){}location.reload()};
+if(SET){try{
+  var last=localStorage.getItem('shaggyNum');if(last)$('sn').value=last;
+  var sv=JSON.parse(sessionStorage.getItem('shaggyAdmin')||'null');
+  if(sv&&sv.n&&sv.k){sNum=sv.n;sKey=sv.k;$('sn').value=sNum;doLogin()}
+}catch(e){}}
+
+$('tabs').onclick=function(e){
+  var b=e.target.closest?e.target.closest('.tab'):null;if(!b)return;
+  ['tg','tx','mg'].forEach(function(t){$('tab-'+t).style.display=t===b.getAttribute('data-t')?'block':'none'});
+  [].forEach.call(document.querySelectorAll('.tab'),function(x){x.classList.toggle('on',x===b)});say('');
 };
+$('flt').oninput=function(){filt=this.value;if(cur)paintToggles()};
+
 $('list').onclick=function(e){
   var b=e.target.closest?e.target.closest('.tg'):null;if(!b)return;
   var k=b.getAttribute('data-k'),on=!b.classList.contains('on'),ch={};ch[k]=on;
-  b.classList.toggle('on',on);$('pmsg').textContent='Saving…';$('pmsg').className='msg';
+  b.classList.toggle('on',on);say('Saving…');
   sapi('POST',{number:sNum,changes:ch}).then(function(x){
-    if(!x.ok){b.classList.toggle('on',!on);$('pmsg').className='msg err';$('pmsg').textContent=x.d.error||'Save failed.';return}
-    paint(x.d);$('pmsg').className='msg ok';$('pmsg').textContent='Saved ✓';
-  }).catch(function(){b.classList.toggle('on',!on);$('pmsg').className='msg err';$('pmsg').textContent='Could not reach the server.'});
+    if(!x.ok){b.classList.toggle('on',!on);say(x.d.error||'Save failed.','err');return}
+    paint(x.d,false);say('Saved ✓','ok');
+  }).catch(function(){b.classList.toggle('on',!on);say('Could not reach the server.','err')});
 };
+
+$('texts').oninput=preview;
+$('texts').onclick=function(e){
+  var b=e.target.closest?e.target.closest('button[data-act]'):null;if(!b)return;
+  var f=b.closest('.fld'),k=f.getAttribute('data-k'),ch={};
+  ch[k]=b.getAttribute('data-act')==='reset'?'':f.querySelector('.in').value;
+  say('Saving…');
+  sapi('POST',{number:sNum,changes:ch}).then(function(x){
+    if(!x.ok){say(x.d.error||'Save failed.','err');return}
+    paint(x.d,true);say('Saved ✓ — the bot uses it right away','ok');
+  }).catch(function(){say('Could not reach the server.','err')});
+};
+
+$('mgset').onclick=function(){
+  var l=$('mglink').value.trim();
+  if(!/chat\.whatsapp\.com\//i.test(l)){say('Enter a valid group invite link.','err');return}
+  var b=$('mgset');b.disabled=true;b.textContent='Joining…';say('');
+  req('POST','/code/moviegroup',{number:sNum,link:l}).then(function(x){
+    b.disabled=false;b.textContent='Set movie group';
+    if(!x.ok){say(x.d.error||'Failed.','err');return}
+    $('mglink').value='';paint(x.d,false);say('Movie group set ✓','ok');
+  }).catch(function(){b.disabled=false;b.textContent='Set movie group';say('Could not reach the server.','err')});
+};
+$('mgrm').onclick=function(){
+  sapi('POST',{number:sNum,changes:{CLEAR_MOVIE_GROUP:true}}).then(function(x){
+    if(!x.ok){say(x.d.error||'Failed.','err');return}paint(x.d,false);say('Movie group removed','ok');
+  }).catch(function(){say('Could not reach the server.','err')});
+};
+// keep the online / offline badge fresh while the panel is open
+setInterval(function(){
+  if(!SET||!cur||$('panel').style.display==='none')return;
+  sapi('GET').then(function(x){if(x.ok){cur.online=x.d.online;cur.info=x.d.info;paintHead();paintGroup()}}).catch(function(){});
+},20000);
 
 /* ---------- status + analyzer ---------- */
 function refresh(){
