@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b0d17">
+<title>SHAGGY MOVIE BOT | Pair</title>
+<link rel="icon" href="https://files.catbox.moe/7f7r72.jpg">
+<style>
+:root{--bg:#0b0d17;--card:#141828;--line:#242a44;--tx:#eef1ff;--mut:#98a2c8;--a:#7c5cff;--b:#00d4ff;--ok:#37d6a6;--bad:#ff5c7a;--warn:#ffb020}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:radial-gradient(1200px 600px at 50% -10%,#1b1f3d 0,var(--bg) 60%) fixed;color:var(--tx);font:16px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,"Noto Sans Sinhala",sans-serif;min-height:100vh}
+.wrap{max-width:880px;margin:0 auto;padding:28px 18px 60px}
+header{text-align:center;margin-bottom:26px}
+.logo{width:92px;height:92px;border-radius:50%;object-fit:cover;border:3px solid var(--a);box-shadow:0 0 28px rgba(124,92,255,.5)}
+h1{font-size:clamp(26px,5vw,38px);margin-top:12px;letter-spacing:.5px;background:linear-gradient(120deg,var(--a),var(--b));-webkit-background-clip:text;background-clip:text;color:transparent}
+.dev{color:var(--mut);font-size:14px;margin-top:2px}
+.pill{display:inline-flex;align-items:center;gap:8px;margin-top:12px;padding:5px 14px;border:1px solid var(--line);border-radius:99px;font-size:13px;color:var(--mut);background:rgba(255,255,255,.03)}
+.dot{width:9px;height:9px;border-radius:50%;background:var(--bad)}.dot.on{background:var(--ok);box-shadow:0 0 8px var(--ok)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:22px;margin-bottom:18px}
+h2{font-size:17px;margin-bottom:14px}
+label{display:block;color:var(--mut);font-size:14px;margin-bottom:6px}
+input{width:100%;padding:14px 16px;border-radius:12px;border:1px solid var(--line);background:#0e1120;color:var(--tx);font-size:17px;letter-spacing:1px}
+input:focus{outline:2px solid var(--b);border-color:transparent}
+button{cursor:pointer;border:0;border-radius:12px;padding:14px 18px;font-weight:700;font-size:16px;color:#0b0d17;background:linear-gradient(120deg,var(--a),var(--b));width:100%;margin-top:12px}
+button:disabled{opacity:.55;cursor:wait}
+.hint{color:var(--mut);font-size:13px;margin-top:8px}
+#out{display:none;text-align:center}
+.code{font:700 clamp(30px,8vw,46px) ui-monospace,Menlo,Consolas,monospace;letter-spacing:6px;padding:16px;border-radius:14px;background:#0e1120;border:1px dashed var(--a);margin:10px 0}
+.btn2{background:transparent;color:var(--tx);border:1px solid var(--line);margin-top:8px}
+.msg{margin-top:12px;font-size:14px}.msg.err{color:var(--bad)}.msg.ok{color:var(--ok)}
+ol{padding-left:20px;color:var(--mut);font-size:14px}ol li{margin:4px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin-bottom:14px}
+.tile{background:#0e1120;border:1px solid var(--line);border-radius:12px;padding:12px;text-align:center}
+.tile b{display:block;font-size:22px}.tile span{color:var(--mut);font-size:12px}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:14px}@media(max-width:640px){.cols{grid-template-columns:1fr}}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line)}th{color:var(--mut);font-weight:600}
+.wrapx{overflow-x:auto}
+.s2{color:var(--ok)}.s3{color:var(--warn)}.s4,.s5{color:var(--bad)}
+.bar{height:8px;border-radius:99px;background:#0e1120;overflow:hidden;margin:3px 0 9px}.bar i{display:block;height:100%;background:linear-gradient(90deg,var(--a),var(--b))}
+footer{text-align:center;color:var(--mut);font-size:13px;margin-top:26px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <img class="logo" src="https://files.catbox.moe/7f7r72.jpg" alt="logo">
+    <h1>SHAGGY MOVIE BOT</h1>
+    <div class="dev">DEV BY NETHUM AKASH</div>
+    <div class="pill"><span class="dot" id="dot"></span><span id="pill">checking…</span></div>
+  </header>
+
+  <section class="card">
+    <h2>🔗 Pair your WhatsApp</h2>
+    <label for="num">WhatsApp number (with country code, no + or spaces)</label>
+    <input id="num" type="tel" inputmode="numeric" placeholder="94771234567" autocomplete="off">
+    <button id="go">Get pairing code</button>
+    <div class="msg" id="msg"></div>
+    <div id="out">
+      <div class="hint">Your pairing code</div>
+      <div class="code" id="code">----</div>
+      <button class="btn2" id="copy">Copy code</button>
+    </div>
+    <ol style="margin-top:16px">
+      <li>WhatsApp → <b>Linked devices</b> → <b>Link a device</b></li>
+      <li>Choose <b>Link with phone number instead</b></li>
+      <li>Enter the code above — bot connects automatically ✅</li>
+    </ol>
+  </section>
+
+  <section class="card">
+    <h2>📊 Live request analyzer</h2>
+    <div class="grid">
+      <div class="tile"><b id="a-total">0</b><span>Total requests</span></div>
+      <div class="tile"><b id="a-rpm">0</b><span>Per minute</span></div>
+      <div class="tile"><b id="a-uniq">0</b><span>Unique visitors</span></div>
+      <div class="tile"><b id="a-avg">0 ms</b><span>Avg response</span></div>
+      <div class="tile"><b id="a-bots">0</b><span>Bots online</span></div>
+      <div class="tile"><b id="a-up">-</b><span>Uptime</span></div>
+    </div>
+    <div class="cols">
+      <div><h2 style="font-size:14px">Top paths</h2><div id="top"></div></div>
+      <div><h2 style="font-size:14px">Status codes</h2><div id="codes"></div></div>
+    </div>
+    <h2 style="font-size:14px;margin-top:14px">Recent requests</h2>
+    <div class="wrapx"><table><thead><tr><th>Time</th><th>Method</th><th>Path</th><th>Status</th><th>ms</th></tr></thead><tbody id="recent"></tbody></table></div>
+  </section>
+
+  <footer>© SHAGGY MOVIE BOT • DEV BY NETHUM AKASH</footer>
+</div>
+
+<script>
+var $=function(i){return document.getElementById(i)};
+function esc(s){return String(s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
+function up(s){var d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return(d?d+'d ':'')+h+'h '+m+'m'}
+
+/* ---------- pairing ---------- */
+var poll=null;
+$('go').onclick=function(){
+  var n=$('num').value.replace(/\D/g,''),msg=$('msg'),btn=$('go');
+  msg.className='msg';msg.textContent='';$('out').style.display='none';
+  if(n.length<9){msg.className='msg err';msg.textContent='Enter a valid number with country code.';return}
+  btn.disabled=true;btn.textContent='Generating…';
+  fetch('/code?number='+encodeURIComponent(n)).then(function(r){return r.json().then(function(d){return{ok:r.ok,d:d}})})
+  .then(function(x){
+    btn.disabled=false;btn.textContent='Get pairing code';
+    if(!x.ok||!x.d.code){msg.className='msg err';msg.textContent=(x.d&&x.d.error)||'Something went wrong.';return}
+    $('code').textContent=x.d.code;$('out').style.display='block';
+    msg.className='msg ok';msg.textContent='Enter this code in WhatsApp within 60 seconds.';
+    var tries=0;clearInterval(poll);
+    poll=setInterval(function(){
+      if(++tries>80){clearInterval(poll);return}
+      fetch('/code/connected?number='+n).then(function(r){return r.json()}).then(function(d){
+        if(d.connected){clearInterval(poll);msg.className='msg ok';msg.textContent='✅ Connected! Send .menu to your bot.'}
+      }).catch(function(){});
+    },3000);
+  }).catch(function(){btn.disabled=false;btn.textContent='Get pairing code';msg.className='msg err';msg.textContent='Could not reach the server.'});
+};
+$('copy').onclick=function(){
+  var t=$('code').textContent;
+  (navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).then(function(){$('copy').textContent='Copied ✓'},function(){$('copy').textContent='Select & copy manually'});
+  setTimeout(function(){$('copy').textContent='Copy code'},1800);
+};
+
+/* ---------- status + analyzer ---------- */
+function refresh(){
+  var t0=performance.now();
+  fetch('/analytics',{cache:'no-store'}).then(function(r){return r.json()}).then(function(a){
+    var ms=Math.round(performance.now()-t0);
+    $('dot').className='dot on';$('pill').textContent='Online • '+a.bots+' bot(s) • '+ms+' ms';
+    $('a-total').textContent=a.total;$('a-rpm').textContent=a.rpm;$('a-uniq').textContent=a.unique;
+    $('a-avg').textContent=a.avgMs+' ms';$('a-bots').textContent=a.bots;$('a-up').textContent=up(a.uptime);
+    var max=a.top.length?a.top[0].count:1;
+    $('top').innerHTML=a.top.length?a.top.map(function(t){return'<div><small>'+esc(t.path)+' <b>'+t.count+'</b></small><div class="bar"><i style="width:'+Math.max(4,t.count/max*100)+'%"></i></div></div>'}).join(''):'<small>No data yet</small>';
+    var keys=Object.keys(a.byStatus),sum=keys.reduce(function(s,k){return s+a.byStatus[k]},0)||1;
+    $('codes').innerHTML=keys.length?keys.map(function(k){return'<div><small class="s'+k[0]+'">'+k+' <b>'+a.byStatus[k]+'</b></small><div class="bar"><i style="width:'+Math.max(4,a.byStatus[k]/sum*100)+'%"></i></div></div>'}).join(''):'<small>No data yet</small>';
+    $('recent').innerHTML=a.recent.length?a.recent.map(function(r){var d=new Date(r.t);return'<tr><td>'+d.toLocaleTimeString()+'</td><td>'+esc(r.m)+'</td><td>'+esc(r.p)+'</td><td class="s'+String(r.s)[0]+'">'+r.s+'</td><td>'+r.ms+'</td></tr>'}).join(''):'<tr><td colspan="5">No requests yet</td></tr>';
+  }).catch(function(){$('dot').className='dot';$('pill').textContent='Offline'});
+}
+refresh();setInterval(refresh,5000);
+</script>
+</body>
+</html>
