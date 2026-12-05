@@ -51,8 +51,16 @@ const DZ_KEY = process.env.DZ_API_KEY || '';
 const WA_REACT_API = process.env.REACT_API_BASE || 'https://supunofc.site/api/paid/wa-react';
 const REACT_KEY = process.env.REACT_API_KEY || '';
 
+// YouTube (.yt) + APKMody (.apk) - supunofc API. Key lives in .env (SUPUN_API_KEY), never in code.
+const SUPUN_API = (process.env.SUPUN_API_BASE || 'https://supunofc.site/api').replace(/\/+$/, '');
+const SUPUN_KEY = process.env.SUPUN_API_KEY || '';
+// ⚠️ APK search/info paths were NOT in the shared snippet - these two defaults are a guess, override in .env if needed
+const APK_SEARCH_PATH = process.env.APK_SEARCH_PATH || 'search/apkmody/search';
+const APK_INFO_PATH = process.env.APK_INFO_PATH || 'download/apkmody/dl';
+
 const SESS_DIR = path.resolve('./sessions');
 const TMP_DIR = path.resolve('./temp');
+const MIMES = { mp4: 'video/mp4', mkv: 'video/x-matroska', avi: 'video/x-msvideo', webm: 'video/webm', mp3: 'audio/mpeg', m4a: 'audio/mp4', opus: 'audio/ogg', ogg: 'audio/ogg', apk: 'application/vnd.android.package-archive', zip: 'application/zip' };
 const MAX_BYTES = 1.95 * 1024 * 1024 * 1024;     // WhatsApp document limit (~2GB)
 const PART_SIZE = 8 * 1024 * 1024;               // parallel download chunk
 const MAX_PARTS = 16;                            // up to 16 simultaneous connections
@@ -280,6 +288,8 @@ const SETTING_DEFS = [
   { key: 'AUTO_TYPING', cmd: 'autotyping', group: 'Chat', label: 'Fake Typing', desc: 'Show "typing…" while a command runs', def: false, warn: 'Makes the number look online' },
   { key: 'AUTO_RECORDING', cmd: 'autorecording', group: 'Chat', label: 'Fake Recording', desc: 'Show "recording…" while a command runs', def: false, warn: 'Makes the number look online' },
   { key: 'PRIVATE_MODE', cmd: 'privatemode', group: 'Mode', label: 'Private Mode', desc: 'Only the owner can use the bot', def: false },
+  { key: 'DL_YT', cmd: 'ytdl', group: 'Downloaders', label: 'YouTube (.yt)', desc: 'Search & download YouTube video / audio', def: true },
+  { key: 'DL_APK', cmd: 'apkdl', group: 'Downloaders', label: 'APK (.apk)', desc: 'Search & download APKMody apps', def: true },
   ...Object.entries(SOURCES).map(([id, x]) => ({ key: `SRC_${id}`, cmd: `src_${id}`, group: 'Movie sources', label: x.label, desc: `Search & download from ${x.label}`, def: true })),
 ];
 const LIKE_EMOJIS = ['❤️', '🔥', '😍', '👍', '😂', '💕', '🎉', '✨'];
@@ -371,6 +381,11 @@ ${srcLines}
 ┃ ${P}dz <name>  _(DubZoneLK)_
 ┃ ${P}moviesend <group link>  _(owner · movie group set)_
 ┃ ${P}send <name>  _(owner · movie group ekata)_
+╰━━━━━━━━━━━━━━━
+
+╭━━〔 📥 *DOWNLOADERS* 〕
+┃ ${P}yt <name / youtube url>
+┃ ${P}apk <app name>
 ╰━━━━━━━━━━━━━━━
 
 ╭━━〔 🧰 *TOOLS* 〕
@@ -466,6 +481,8 @@ async function handlePick(ctx, chat, msg, w, idx) {
   const quoted = msg;
   if (w.stage === 'settings') return handleSettingsPick(ctx, chat, msg, w, idx);
   if (w.stage.startsWith('dz_')) return handleDz(ctx, chat, msg, w, idx);
+  if (w.stage.startsWith('yt_')) return handleYt(ctx, chat, msg, w, idx);
+  if (w.stage.startsWith('apk_')) return handleApk(ctx, chat, msg, w, idx);
   const list = w.stage === 'search' ? w.data.results : w.stage === 'episodes' ? w.data.episodes : w.data.links;
   if (!(idx >= 0 && idx < list.length)) {
     return sock.sendMessage(chat, { text: `❌ 1 - ${list.length} athara number ekak denna.` }, { quoted });
@@ -732,11 +749,12 @@ async function sendFile(ctx, chat, quoted, meta, dl, dest = null) {
     return say(`⚠️ *FILE TOO LARGE*\n\n📊 *Size:* ${fmtBytes(probe.size)}\n❌ *Limit:* 2 GB\n\n_Direct link eken download karanna:_\n🔗 ${dl.link}`);
   }
 
+  const o = meta.file || {};                          // optional overrides (YouTube / APK)
   const m = (probe.url.split('?')[0].match(/\.(mkv|mp4|avi|webm)$/i) || [])[1];
-  const ext = (m || 'mp4').toLowerCase();
-  const mime = ext === 'mkv' ? 'video/x-matroska' : ext === 'avi' ? 'video/x-msvideo' : ext === 'webm' ? 'video/webm' : 'video/mp4';
+  const ext = String(o.ext || m || 'mp4').toLowerCase();
+  const mime = o.mime || MIMES[ext] || 'application/octet-stream';
   const base = String(meta.title || 'Movie').replace(/[\\/:*?"<>|]/g, '').trim();
-  const fileName = `${base}${meta.year ? ` (${meta.year})` : ''} [${dl.tag}${dl.quality}].${ext}`.replace(/\s+/g, ' ');
+  const fileName = o.name || `${base}${meta.year ? ` (${meta.year})` : ''} [${dl.tag}${dl.quality}].${ext}`.replace(/\s+/g, ' ');
   const size = probe.size || 0;
 
   say(`📥 *DOWNLOADING*${dest ? ` → ${dest.name}` : ''}\n\n🎬 ${clip(base, 50)}\n🎞️ ${dl.tag}${dl.quality}\n📊 ${size ? fmtBytes(size) : 'unknown size'}\n⚡ _${probe.ranges && size > PART_SIZE ? 'Turbo mode (parallel)' : 'Normal mode'}_\n\n_Poddak inna..._`);
@@ -754,7 +772,7 @@ async function sendFile(ctx, chat, quoted, meta, dl, dest = null) {
       document: { stream: fs.createReadStream(tmp) },
       mimetype: mime,
       fileName,
-      caption: movieCaption(ctx, meta, dl, real),
+      caption: o.caption ? o.caption(real) + foot(ctx) : movieCaption(ctx, meta, dl, real),
     }, opt);
     rememberSent(dl.link, sent);
     await finished();
@@ -992,6 +1010,8 @@ export function setSettings(number, changes) {
   const ctx = sessions.get(number);
   if (!ctx) return null;
   for (const d of SETTING_DEFS) if (typeof changes?.[d.key] === 'boolean') ctx.settings[d.key] = changes[d.key];
+  for (const d of TEXT_DEFS) if (typeof changes?.[d.key] === 'string') ctx.settings[d.key] = changes[d.key].trim().slice(0, 1000);
+  if (changes?.CLEAR_MOVIE_GROUP === true) { ctx.settings.MOVIE_GROUP = ''; ctx.settings.MOVIE_GROUP_NAME = ''; }
   saveSettings(number, ctx.settings);
   return ctx.settings;
 }
@@ -1060,6 +1080,31 @@ async function handleSetText(ctx, chat, msg, id, w, text) {
 // ------------------------------------------------------------
 //  .moviesend <group link>  /  .send <movie>
 // ------------------------------------------------------------
+// join (or find) a group from its invite code -> { jid, name }   (used by .moviesend and the web panel)
+async function resolveMovieGroup(ctx, code) {
+  const { sock } = ctx;
+  let jid = '', name = '';
+  try { const info = await sock.groupGetInviteInfo(code); jid = info?.id || ''; name = info?.subject || ''; } catch { /* maybe a join is needed first */ }
+  const me = [numOf(sock.user?.id), numOf(sock.user?.lid)].filter(Boolean);
+  let member = false;
+  if (jid) {
+    try {
+      const gm = await sock.groupMetadata(jid);
+      name = gm.subject || name;
+      member = gm.participants.flatMap(idsOf).some(i => me.includes(i));
+    } catch { /* not a member yet */ }
+  }
+  if (!member) {
+    let r;
+    try { r = await sock.groupAcceptInvite(code); }
+    catch (e) { throw new Error(`Group ekata join wenna beri una (${clip(e.message, 100)}). Link eka expire / revoke welada, nathnam admin approval one welada balanna.`); }
+    jid = typeof r === 'string' ? r : (r?.gid || r?.id || jid);
+    if (!name && jid) { try { name = (await sock.groupMetadata(jid)).subject; } catch { /* ignore */ } }
+  }
+  if (!jid) throw new Error('Group eka hoyaganna beri una.');
+  return { jid, name: name || 'Movie Group' };
+}
+
 async function cmdMovieSetGroup(ctx, chat, msg, args) {
   const { sock } = ctx;
   const say = t => sock.sendMessage(chat, { text: t + foot(ctx) }, { quoted: msg });
@@ -1077,35 +1122,159 @@ async function cmdMovieSetGroup(ctx, chat, msg, args) {
   const code = (arg.match(/chat\.whatsapp\.com\/([A-Za-z0-9]{10,32})/) || [])[1];
   if (!code) return say('❌ Valid WhatsApp group invite link ekak denna.');
   await sock.sendMessage(chat, { react: { text: '⏳', key: msg.key } }).catch(() => {});
-
-  let jid = '', name = '';
-  try { const info = await sock.groupGetInviteInfo(code); jid = info?.id || ''; name = info?.subject || ''; } catch { /* maybe link needs a join first */ }
-  const me = [numOf(sock.user?.id), numOf(sock.user?.lid)].filter(Boolean);
-  let member = false;
-  if (jid) {
-    try {
-      const gm = await sock.groupMetadata(jid);
-      name = gm.subject || name;
-      member = gm.participants.flatMap(idsOf).some(i => me.includes(i));
-    } catch { /* not a member */ }
+  try {
+    const g = await resolveMovieGroup(ctx, code);
+    ctx.settings.MOVIE_GROUP = g.jid;
+    ctx.settings.MOVIE_GROUP_NAME = g.name;
+    await saveSettings(ctx.number, ctx.settings);
+    await sock.sendMessage(chat, { react: { text: '✅', key: msg.key } }).catch(() => {});
+    return say(`✅ *Movie group set!*\n\n👥 *${g.name}*\n\n🎥 Dan ${PREFIX}send <movie name> kiyala yawanna.\n_(Search → number reply → quality, normal widihatama. File eka group ekata yanawa.)_`);
+  } catch (e) {
+    await sock.sendMessage(chat, { react: { text: '❌', key: msg.key } }).catch(() => {});
+    return say(`❌ ${e.message}`);
   }
-  if (!member) {
-    try {
-      const r = await sock.groupAcceptInvite(code);
-      jid = typeof r === 'string' ? r : (r?.gid || r?.id || jid);
-    } catch (e) {
-      await sock.sendMessage(chat, { react: { text: '❌', key: msg.key } }).catch(() => {});
-      return say(`❌ *Group ekata join wenna beri una*\n_${clip(e.message, 120)}_\n\n💡 Link eka expire / revoke welada, nathnam admin approval one welada balanna.`);
+}
+
+// ------------------------------------------------------------
+//  .yt  YouTube  (search -> quality -> file)
+// ------------------------------------------------------------
+const isYtUrl = s => /(youtube\.com|youtu\.be)\//i.test(s);
+const supun = async (p, params, timeout = 25000) => {
+  if (!SUPUN_KEY) throw new Error('SUPUN_API_KEY .env eke set karala ne.');
+  const r = await web.get(`${SUPUN_API}/${p}`, { params: { ...params, apikey: SUPUN_KEY }, timeout });
+  return r.data;
+};
+const safeName = s => String(s || 'file').replace(/[^\w\s\-]/gi, '').replace(/\s+/g, '_').replace(/^_+|_+$/g, '').slice(0, 80) || 'file';
+
+async function cmdYt(ctx, chat, msg, q) {
+  const { sock } = ctx;
+  const say = t => sock.sendMessage(chat, { text: t + foot(ctx) }, { quoted: msg });
+  if (!q) return say(`❌ *Usage:* ${PREFIX}yt <YouTube URL or Name>\n\n📝 *Example:*\n${PREFIX}yt https://youtu.be/dQw4w9WgXcQ\n${PREFIX}yt Sinhala Cover`);
+  await sock.sendMessage(chat, { react: { text: '🔍', key: msg.key } }).catch(() => {});
+  try {
+    if (isYtUrl(q)) return await ytDetails(ctx, chat, msg, q);
+    const res = await cached(`yts:${q.toLowerCase()}`, 10 * 60 * 1000, () => supun('search/youtube/search', { q, limit: 10 }, 20000));
+    const results = (res?.success && Array.isArray(res.results)) ? res.results.slice(0, 10) : [];
+    if (!results.length) return say(`❌ *No results found for:* ${q}`);
+    let t = `📽️ *YOUTUBE SEARCH*\n📋 « ${clip(q, 40)} »\n\n`;
+    results.forEach((it, i) => { t += `*${pad(i + 1)}* ➜ ${clip(it.title, 50)}\n      ⏱ ${it.duration || 'N/A'}\n`; });
+    t += `\n🔢 *Reply with a number*${foot(ctx)}`;
+    const sent = await sendRich(ctx, chat, results[0].thumbnail || results[0].image || logoContent(), t, msg);
+    addWait(ctx, chat, sent.key.id, 'yt_search', { results });
+  } catch (e) {
+    await sock.sendMessage(chat, { react: { text: '❌', key: msg.key } }).catch(() => {});
+    await say(`❌ *API Error:* ${clip(e.message, 150)}`);
+  }
+}
+
+async function ytDetails(ctx, chat, quoted, videoUrl) {
+  const res = await supun('download/ytmp4/dl', { url: videoUrl, quality: '720p' });
+  if (!res?.success || !res.result) throw new Error('Failed to fetch video info');
+  const d = res.result;
+  const formats = [];
+  (d.videoStreams || []).forEach(v => {
+    if (v.downloadUrl) formats.push({ type: 'video', quality: v.resolution || String(v.format || 'Video').split(' ')[0], size: v.sizeStr || 'N/A', url: v.downloadUrl, ext: 'mp4' });
+  });
+  const seen = new Set();                                   // same audio often comes twice
+  (d.audioStreams || []).forEach(a => {
+    if (a.downloadUrl && !seen.has(a.extension)) {
+      seen.add(a.extension);
+      formats.push({ type: 'audio', quality: String(a.format || '').match(/\[(.*?)\]/)?.[1] || 'Audio', size: a.sizeStr || 'N/A', url: a.downloadUrl, ext: ['mp3', 'm4a', 'opus', 'ogg'].includes(a.extension) ? a.extension : 'mp3' });
     }
-    if (!name && jid) { try { name = (await sock.groupMetadata(jid)).subject; } catch { /* ignore */ } }
-  }
-  if (!jid) return say('❌ Group eka hoyaganna beri una.');
+  });
+  if (!formats.length) throw new Error('No downloadable formats found');
+  let list = '';
+  formats.forEach((f, i) => { list += `*${pad(i + 1)}* ➜ ${f.type === 'audio' ? '🎵' : '🎬'} ${f.quality} 💾 ${f.size}\n`; });
+  const t = `🎬 *${d.title}*\n\n*📥 AVAILABLE FORMATS (${formats.length})*\n${list}\n🔢 *Reply with the number to download*${foot(ctx)}`;
+  const sent = await sendRich(ctx, chat, d.thumbnail || logoContent(), t, quoted);
+  addWait(ctx, chat, sent.key.id, 'yt_quality', { title: d.title, formats });
+}
 
-  ctx.settings.MOVIE_GROUP = jid;
-  ctx.settings.MOVIE_GROUP_NAME = name || 'Movie Group';
-  await saveSettings(ctx.number, ctx.settings);
-  await sock.sendMessage(chat, { react: { text: '✅', key: msg.key } }).catch(() => {});
-  return say(`✅ *Movie group set!*\n\n👥 *${ctx.settings.MOVIE_GROUP_NAME}*\n\n🎥 Dan ${PREFIX}send <movie name> kiyala yawanna.\n_(Search → number reply → quality, normal widihatama. File eka group ekata yanawa.)_`);
+async function handleYt(ctx, chat, msg, w, idx) {
+  const { sock } = ctx;
+  const quoted = msg;
+  const list = w.stage === 'yt_search' ? w.data.results : w.data.formats;
+  if (!(idx >= 0 && idx < list.length)) return sock.sendMessage(chat, { text: `❌ 1 - ${list.length} athara number ekak denna.` }, { quoted });
+  await sock.sendMessage(chat, { react: { text: '⏳', key: msg.key } }).catch(() => {});
+  try {
+    if (w.stage === 'yt_search') {
+      const it = list[idx];
+      return await ytDetails(ctx, chat, quoted, it.url || `https://www.youtube.com/watch?v=${it.videoId}`);
+    }
+    const f = list[idx], title = w.data.title;
+    return sendFile(ctx, chat, quoted, {
+      title, site: 'YouTube',
+      file: {
+        ext: f.ext, mime: MIMES[f.ext], name: `${safeName(title)}_${safeName(f.quality)}.${f.ext}`,
+        caption: real => `🎬 *${title}*\n${f.type === 'audio' ? '🎵' : '🎥'} *Quality:* ${f.quality}\n💾 *Size:* ${fmtBytes(real)}`,
+      },
+    }, { link: f.url, quality: f.quality, tag: '' });
+  } catch (e) {
+    await sock.sendMessage(chat, { react: { text: '❌', key: msg.key } }).catch(() => {});
+    await sock.sendMessage(chat, { text: `❌ *Error:* ${clip(e.message, 200)}${foot(ctx)}` }, { quoted });
+  }
+}
+
+// ------------------------------------------------------------
+//  .apk  APKMody  (search -> download option -> file)
+// ------------------------------------------------------------
+const pickArr = r => [r?.results, r?.result, r?.data, r].find(Array.isArray) || [];
+
+async function cmdApk(ctx, chat, msg, q) {
+  const { sock } = ctx;
+  const say = t => sock.sendMessage(chat, { text: t + foot(ctx) }, { quoted: msg });
+  if (!q) return say(`❌ *Usage:* ${PREFIX}apk <app name>\n\n📝 *Example:*\n${PREFIX}apk whatsapp`);
+  await sock.sendMessage(chat, { react: { text: '🔍', key: msg.key } }).catch(() => {});
+  try {
+    const res = await cached(`apks:${q.toLowerCase()}`, 10 * 60 * 1000, () => supun(APK_SEARCH_PATH, { q, query: q, limit: 10 }, 20000));
+    const results = pickArr(res).filter(x => x?.title && (x.url || x.link)).slice(0, 10);
+    if (!results.length) return say(`❌ *No apps found for:* ${q}`);
+    let t = `📱 *APK SEARCH*\n📋 « ${clip(q, 40)} »\n\n`;
+    results.forEach((it, i) => { t += `*${pad(i + 1)}* ➜ ${clip(it.title, 50)}${it.version ? `\n      📦 ${it.version}` : ''}\n`; });
+    t += `\n🔢 *Reply with a number*${foot(ctx)}`;
+    const sent = await sendRich(ctx, chat, results[0].icon || results[0].image || results[0].thumbnail || logoContent(), t, msg);
+    addWait(ctx, chat, sent.key.id, 'apk_search', { results });
+  } catch (e) {
+    await sock.sendMessage(chat, { react: { text: '❌', key: msg.key } }).catch(() => {});
+    await say(`❌ *API Error:* ${clip(e.message, 150)}`);
+  }
+}
+
+async function handleApk(ctx, chat, msg, w, idx) {
+  const { sock } = ctx;
+  const quoted = msg;
+  const list = w.stage === 'apk_search' ? w.data.results : w.data.info.downloads;
+  if (!(idx >= 0 && idx < list.length)) return sock.sendMessage(chat, { text: `❌ 1 - ${list.length} athara number ekak denna.` }, { quoted });
+  await sock.sendMessage(chat, { react: { text: '⏳', key: msg.key } }).catch(() => {});
+  try {
+    if (w.stage === 'apk_search') {
+      const it = list[idx];
+      const res = await cached(`apki:${it.url || it.link}`, 15 * 60 * 1000, () => supun(APK_INFO_PATH, { url: it.url || it.link }));
+      const d = res?.result || res?.data || res;
+      const downloads = (Array.isArray(d?.downloads) ? d.downloads : []).map(x => ({
+        url: fixUrl(x.url || x.downloadUrl || x.link), size: x.size || x.sizeStr || 'N/A', sizeBytes: Number(x.sizeBytes) || 0, fileName: x.fileName || '',
+      })).filter(x => x.url.startsWith('http'));
+      if (!downloads.length) throw new Error('Download links hamu unee naha.');
+      const info = { title: d.title || it.title, version: d.version || it.version || 'N/A', icon: d.icon || d.image || d.thumbnail || it.icon || it.image, downloads };
+      let t = `📱 *${info.title}*\n📦 *Version:* ${info.version}\n\n*📥 DOWNLOAD OPTIONS (${downloads.length})*\n`;
+      downloads.forEach((x, i) => { t += `*${pad(i + 1)}* ➜ 📥 ${x.fileName ? clip(x.fileName, 36) : 'APK'} 💾 ${x.size}\n`; });
+      t += `\n🔢 *Reply with a number*${foot(ctx)}`;
+      const sent = await sendRich(ctx, chat, info.icon || logoContent(), t, quoted);
+      return addWait(ctx, chat, sent.key.id, 'apk_download', { info });
+    }
+    const { info } = w.data, x = list[idx];
+    const ext = (String(x.fileName).match(/\.(apk|xapk|zip)$/i) || [])[1]?.toLowerCase() || 'apk';
+    return sendFile(ctx, chat, quoted, {
+      title: info.title, site: 'APKMody',
+      file: {
+        ext, mime: MIMES[ext], name: x.fileName || `${safeName(info.title)}.${ext}`,
+        caption: real => `📱 *${info.title}*\n📦 *Version:* ${info.version}\n💾 *Size:* ${x.sizeBytes ? fmtBytes(x.sizeBytes) : fmtBytes(real)}`,
+      },
+    }, { link: x.url, quality: info.version, tag: '' });
+  } catch (e) {
+    await sock.sendMessage(chat, { react: { text: '❌', key: msg.key } }).catch(() => {});
+    await sock.sendMessage(chat, { text: `❌ *Error:* ${clip(e.message, 200)}${foot(ctx)}` }, { quoted });
+  }
 }
 
 // ------------------------------------------------------------
@@ -1218,6 +1387,14 @@ async function onMessage(ctx, msg, type) {
   if (cmd === 'moviesend') {
     if (!isOwner) return reply({ text: `🔒 Owner only command.${foot(ctx)}` });
     return cmdMovieSetGroup(ctx, chat, msg, args);
+  }
+  if (cmd === 'yt') {
+    if (ctx.settings.DL_YT === false) return reply({ text: `🚫 .yt owner disable karala thiyenne.${foot(ctx)}` });
+    return cmdYt(ctx, chat, msg, args.join(' '));
+  }
+  if (cmd === 'apk') {
+    if (ctx.settings.DL_APK === false) return reply({ text: `🚫 .apk owner disable karala thiyenne.${foot(ctx)}` });
+    return cmdApk(ctx, chat, msg, args.join(' '));
   }
   if (cmd === 'send') {
     if (!isOwner) return reply({ text: `🔒 Owner only command.${foot(ctx)}` });
@@ -1463,6 +1640,8 @@ const panelData = ctx => ({
   online: ctx.open,
   defs: SETTING_DEFS.map(({ key, label, desc, group, warn }) => ({ key, label, desc, group, warn: warn || '' })),
   values: ctx.settings,
+  texts: TEXT_DEFS.map(({ key, label, hint }) => ({ key, label, hint })),
+  info: { botName: botName(ctx), botDefault: BOT_NAME, dev: DEV, prefix: PREFIX, movieGroup: ctx.settings.MOVIE_GROUP ? (ctx.settings.MOVIE_GROUP_NAME || 'Movie Group') : '', defaultCaption: DEFAULT_MOVIE_CAPTION },
 });
 router.get('/settings', (req, res) => {
   if (!adminGuard(req, res)) return;
@@ -1477,6 +1656,22 @@ router.post('/settings', (req, res) => {
   if (!sessions.get(n)) return res.status(404).json({ error: 'This number is not paired with the bot.' });
   setSettings(n, req.body?.changes);
   res.json(panelData(sessions.get(n)));
+});
+
+router.post('/moviegroup', async (req, res) => {
+  if (!adminGuard(req, res)) return;
+  const n = String(req.body?.number || '').replace(/\D/g, '');
+  const ctx = sessions.get(n);
+  if (!ctx) return res.status(404).json({ error: 'This number is not paired with the bot.' });
+  if (!ctx.open) return res.status(409).json({ error: 'Bot is offline right now. Try again in a moment.' });
+  const code = (String(req.body?.link || '').match(/chat\.whatsapp\.com\/([A-Za-z0-9]{10,32})/) || [])[1];
+  if (!code) return res.status(400).json({ error: 'Enter a valid WhatsApp group invite link.' });
+  try {
+    const g = await resolveMovieGroup(ctx, code);
+    ctx.settings.MOVIE_GROUP = g.jid; ctx.settings.MOVIE_GROUP_NAME = g.name;
+    await saveSettings(n, ctx.settings);
+    res.json(panelData(ctx));
+  } catch (e) { res.status(400).json({ error: e.message }); }
 });
 
 router.get('/status', (req, res) => res.set('Cache-Control', 'no-store').json({
