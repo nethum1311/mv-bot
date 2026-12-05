@@ -12,15 +12,23 @@ import { pipeline } from 'node:stream/promises';
 import axios from 'axios';
 import pino from 'pino';
 import dotenv from 'dotenv';
-import * as BaileysNS from 'chama-bailez-pro';
 
 dotenv.config();
 
 // ------------------------------------------------------------
-//  Baileys (chama-bailez-pro) bindings
+//  Baileys bindings: @dnuzi/baileys first, @hiroosy/baileys-lite as fallback
 // ------------------------------------------------------------
+let BaileysNS = null, BAILEYS_PKG = '';
+for (const name of ['@dnuzi/baileys', '@hiroosy/baileys-lite']) {
+  try { BaileysNS = await import(name); BAILEYS_PKG = name; break; }
+  catch (e) { console.error(`⚠️ could not load ${name}: ${e?.message}`); }
+}
+if (!BaileysNS) throw new Error('No Baileys package installed. Run: npm install');
+console.log(`📦 Baileys: ${BAILEYS_PKG}`);
 const B = { ...(typeof BaileysNS.default === 'object' ? BaileysNS.default : {}), ...BaileysNS };
-const makeWASocket = BaileysNS.default?.default || BaileysNS.default || BaileysNS.makeWASocket;
+const makeWASocket = [BaileysNS.default?.default, BaileysNS.default, B.makeWASocket, B.makeWASocket?.default, B.default?.makeWASocket]
+  .find(f => typeof f === 'function');
+if (!makeWASocket) throw new Error(`${BAILEYS_PKG}: makeWASocket export not found`);
 const DisconnectReason = B.DisconnectReason || { loggedOut: 401, restartRequired: 515 };
 const { useMultiFileAuthState, Browsers, fetchLatestBaileysVersion, downloadMediaMessage, jidNormalizedUser } = B;
 
@@ -37,11 +45,17 @@ const OWNER_ENV = String(process.env.OWNER_NUMBER || '').split(/[,\s]+/).map(s =
 const API_BASE = process.env.MOVIE_API_BASE || 'https://api.chamindu.site';
 const API_KEY = process.env.MOVIE_API_KEY || 'chama_api_096d233022977293f2555cf47077950d';
 
+// DubZoneLK (.dz) + channel reaction (.react) - keys live in .env
+const DZ_API = process.env.DZ_API_BASE || 'https://api.laksidu.site/dubzonelk';
+const DZ_KEY = process.env.DZ_API_KEY || '';
+const WA_REACT_API = process.env.REACT_API_BASE || 'https://supunofc.site/api/paid/wa-react';
+const REACT_KEY = process.env.REACT_API_KEY || '';
+
 const SESS_DIR = path.resolve('./sessions');
 const TMP_DIR = path.resolve('./temp');
 const MAX_BYTES = 1.95 * 1024 * 1024 * 1024;     // WhatsApp document limit (~2GB)
-const PART_SIZE = 16 * 1024 * 1024;              // parallel download chunk
-const MAX_PARTS = 8;
+const PART_SIZE = 8 * 1024 * 1024;               // parallel download chunk
+const MAX_PARTS = 16;                            // up to 16 simultaneous connections
 const WAIT_TTL = 10 * 60 * 1000;
 
 const FOOT = `\n\n> ${BOT_NAME} • DEV BY ${DEV}`;
@@ -253,13 +267,27 @@ async function fastDownload(url, dest, info) {
 //  Per-bot state
 // ------------------------------------------------------------
 const sessions = new Map();     // number -> ctx
-const DEFAULT_SETTINGS = { ANTI_DELETE: true, ANTI_EDIT: true, STATUS_VIEW: true, STATUS_LIKE: true };
-const TOGGLES = {
-  antidelete: 'ANTI_DELETE', antiedit: 'ANTI_EDIT',
-  autoview: 'STATUS_VIEW', statusview: 'STATUS_VIEW',
-  autolike: 'STATUS_LIKE', statuslike: 'STATUS_LIKE',
-};
-const TOGGLE_NAMES = { ANTI_DELETE: 'antidelete', ANTI_EDIT: 'antiedit', STATUS_VIEW: 'autoview', STATUS_LIKE: 'autolike' };
+// every switch the owner can flip (WhatsApp: .setting  |  Web: /setting)
+const SETTING_DEFS = [
+  { key: 'ANTI_DELETE', cmd: 'antidelete', group: 'Protection', label: 'Anti Delete', desc: 'Deleted messages are sent to your own chat', def: true },
+  { key: 'ANTI_EDIT', cmd: 'antiedit', group: 'Protection', label: 'Anti Edit', desc: 'Shows the original text of edited messages', def: true },
+  { key: 'ANTI_CALL', cmd: 'anticall', group: 'Protection', label: 'Anti Call', desc: 'Auto-reject incoming calls', def: false },
+  { key: 'ANTI_LINK', cmd: 'antilink', group: 'Protection', label: 'Anti Link (groups)', desc: 'Delete links from non-admins (bot must be group admin)', def: false },
+  { key: 'STATUS_VIEW', cmd: 'autoview', group: 'Status', label: 'Auto Status View', desc: 'Automatically view contacts\' statuses', def: true },
+  { key: 'STATUS_LIKE', cmd: 'autolike', group: 'Status', label: 'Auto Status Like', desc: 'React to statuses with a random emoji', def: true },
+  { key: 'WELCOME', cmd: 'welcome', group: 'Groups', label: 'Welcome / Goodbye', desc: 'Greet members who join or leave a group', def: false },
+  { key: 'AUTO_READ', cmd: 'autoread', group: 'Chat', label: 'Auto Read', desc: 'Mark incoming messages as read (blue ticks)', def: false },
+  { key: 'AUTO_REACT', cmd: 'autoreact', group: 'Chat', label: 'Auto React', desc: 'React to incoming messages with a random emoji', def: false },
+  { key: 'AUTO_TYPING', cmd: 'autotyping', group: 'Chat', label: 'Fake Typing', desc: 'Show "typing…" while a command runs', def: false, warn: 'Makes the number look online' },
+  { key: 'AUTO_RECORDING', cmd: 'autorecording', group: 'Chat', label: 'Fake Recording', desc: 'Show "recording…" while a command runs', def: false, warn: 'Makes the number look online' },
+  { key: 'PRIVATE_MODE', cmd: 'privatemode', group: 'Mode', label: 'Private Mode', desc: 'Only the owner can use the bot', def: false },
+  ...Object.entries(SOURCES).map(([id, x]) => ({ key: `SRC_${id}`, cmd: `src_${id}`, group: 'Movie sources', label: x.label, desc: `Search & download from ${x.label}`, def: true })),
+];
+const DEFAULT_SETTINGS = Object.fromEntries(SETTING_DEFS.map(d => [d.key, d.def]));
+const TOGGLES = { statusview: 'STATUS_VIEW', statuslike: 'STATUS_LIKE', private: 'PRIVATE_MODE' };
+const TOGGLE_NAMES = {};
+for (const d of SETTING_DEFS) { TOGGLES[d.cmd] = d.key; TOGGLE_NAMES[d.key] = d.cmd; }
+const LINK_RE = /(https?:\/\/|chat\.whatsapp\.com\/|www\.)\S+/i;
 const LIKE_EMOJIS = ['❤️', '🔥', '😍', '👍', '😂', '💕', '🎉', '✨'];
 const botCount = () => [...sessions.values()].filter(c => c.open).length;
 
@@ -287,21 +315,49 @@ function menuText(ctx) {
 ┃ ${P}movie <name>  _(all sources)_
 ┃ ${P}m <name>
 ${srcLines}
+┃ ${P}dz <name>  _(DubZoneLK)_
 ╰━━━━━━━━━━━━━━━
 
 ╭━━〔 🧰 *TOOLS* 〕
 ┃ ${P}menu  ${P}alive  ${P}ping
 ┃ ${P}vv  _(reply to view-once · owner)_
+┃ ${P}react <channel url> <emojis>  _(owner)_
 ╰━━━━━━━━━━━━━━━
 
 ╭━━〔 ⚙️ *OWNER SETTINGS* 〕
-┃ ${P}antidelete on/off  → ${on(s.ANTI_DELETE)}
-┃ ${P}antiedit on/off  → ${on(s.ANTI_EDIT)}
-┃ ${P}autoview on/off  → ${on(s.STATUS_VIEW)}
-┃ ${P}autolike on/off  → ${on(s.STATUS_LIKE)}
+┃ ${P}setting  _(all switches + state)_
+${SETTING_DEFS.filter(d => !d.key.startsWith('SRC_')).map(d => `┃ ${P}${d.cmd} on/off → ${on(s[d.key])}`).join('\n')}
+┃ 🌐 _Web panel:_ /setting
 ╰━━━━━━━━━━━━━━━
 
 💡 _Movie ekak search karala, awashya number ekata reply karanna._${FOOT}`;
+}
+
+
+// ---------- ⚡ sent-file cache: a movie uploaded once is re-sent INSTANTLY (forward, no re-upload) ----------
+const SENT_FILE = path.join(SESS_DIR, '_sent-cache.json');
+const sentCache = new Map();   // link -> { key, message }
+const BJ = B.BufferJSON;
+(async () => {
+  try {
+    if (!BJ) return;
+    const raw = JSON.parse(await fs.readFile(SENT_FILE, 'utf8'), BJ.reviver);
+    for (const [k, v] of Object.entries(raw)) sentCache.set(k, v);
+  } catch { /* first run */ }
+})();
+let saveTimer = null;
+function persistSent() {
+  if (!BJ) return;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    fs.ensureDir(SESS_DIR).then(() => fs.writeFile(SENT_FILE, JSON.stringify(Object.fromEntries(sentCache), BJ.replacer))).catch(() => {});
+  }, 3000);
+}
+function rememberSent(link, sent) {
+  if (!sent?.message) return;
+  sentCache.set(link, { key: sent.key, message: sent.message });
+  if (sentCache.size > 300) sentCache.delete(sentCache.keys().next().value);
+  persistSent();
 }
 
 // ------------------------------------------------------------
@@ -326,6 +382,8 @@ async function cmdMovie(ctx, chat, msg, query, sourceIds) {
   if (!query) {
     return sock.sendMessage(chat, { text: `🎬 *Movie / TV nama denna!*\n\nEg: ${PREFIX}movie Avatar\n    ${PREFIX}m Vikings${FOOT}` }, { quoted: msg });
   }
+  sourceIds = sourceIds.filter(id => ctx.settings[`SRC_${id}`] !== false);
+  if (!sourceIds.length) return sock.sendMessage(chat, { text: `🚫 Me source eka owner disable karala thiyenne.${FOOT}` }, { quoted: msg });
   await sock.sendMessage(chat, { react: { text: '🔍', key: msg.key } }).catch(() => {});
 
   const settled = await Promise.allSettled(sourceIds.map(id => withTimeout(searchSource(id, query), 18000)));
@@ -351,6 +409,7 @@ async function cmdMovie(ctx, chat, msg, query, sourceIds) {
 async function handlePick(ctx, chat, msg, w, idx) {
   const { sock } = ctx;
   const quoted = msg;
+  if (w.stage.startsWith('dz_')) return handleDz(ctx, chat, msg, w, idx);
   const list = w.stage === 'search' ? w.data.results : w.stage === 'episodes' ? w.data.episodes : w.data.links;
   if (!(idx >= 0 && idx < list.length)) {
     return sock.sendMessage(chat, { text: `❌ 1 - ${list.length} athara number ekak denna.` }, { quoted });
@@ -435,10 +494,155 @@ async function showLinks(ctx, chat, quoted, meta, links) {
   await sock.sendMessage(chat, { react: { text: '✅', key: quoted.key } }).catch(() => {});
 }
 
+// ------------------------------------------------------------
+//  .dz  DubZoneLK  (search -> [episode] -> link -> file)
+// ------------------------------------------------------------
+const dzGet = async (p, params) => {
+  const r = await web.get(`${DZ_API}/${p}`, { params: { ...params, api_key: DZ_KEY }, timeout: 25000 });
+  if (!r.data?.status) throw new Error('DubZone API failed');
+  return r.data;
+};
+
+async function cmdDz(ctx, chat, msg, query) {
+  const { sock } = ctx;
+  if (!DZ_KEY) return sock.sendMessage(chat, { text: `❌ DZ_API_KEY .env eke set karala ne.${FOOT}` }, { quoted: msg });
+  if (!query) return sock.sendMessage(chat, { text: `❌ *Usage:* ${PREFIX}dz <name>\n\n📝 *Example:*\n${PREFIX}dz heirs${FOOT}` }, { quoted: msg });
+  await sock.sendMessage(chat, { react: { text: '🔍', key: msg.key } }).catch(() => {});
+  try {
+    const res = await cached(`dz:${query.toLowerCase()}`, 10 * 60 * 1000, async () => {
+      const r = await web.get(`${DZ_API}/search`, { params: { q: query, query, type: 'all', api_key: DZ_KEY }, timeout: 20000 });
+      return r.data;
+    });
+    const results = (res?.status && Array.isArray(res.results)) ? res.results.slice(0, 10) : [];
+    if (!results.length) return sock.sendMessage(chat, { text: `❌ *No results for:* ${query}${FOOT}` }, { quoted: msg });
+    let t = `🎬 *DUBZONELK SEARCH*\n📋 « ${query} »\n\n`;
+    results.forEach((it, i) => { t += `*${pad(i + 1)}* ➜ ${clip(it.title, 45)}\n      📅 ${it.year || 'N/A'} • 🎞 ${it.type || 'N/A'}\n`; });
+    t += `\n🔢 *Reply with a number*${FOOT}`;
+    const sent = await sendRich(ctx, chat, results[0].poster, t, msg);
+    addWait(ctx, chat, sent.key.id, 'dz_search', { results });
+  } catch (e) {
+    await sock.sendMessage(chat, { text: `❌ *API Error:* ${clip(e.message, 150)}${FOOT}` }, { quoted: msg });
+  }
+}
+
+function dzLinks(arr) {
+  return (Array.isArray(arr) ? arr : [])
+    .map(l => ({ link: fixUrl(l.url || l.link), quality: l.quality || 'HD', size: l.size || '', server: l.server || '', tag: '' }))
+    .filter(l => l.link.startsWith('http'));
+}
+
+async function showDzLinks(ctx, chat, quoted, meta, links, locked = []) {
+  const { sock } = ctx;
+  let t = `🎬 *${meta.title}*${meta.year ? ` (${meta.year})` : ''}\n`;
+  if (meta.sub) t += `${meta.sub}\n`;
+  t += `🗿 *Source:* DubZoneLK\n\n*📥 SELECT QUALITY (${links.length})*\n`;
+  links.slice(0, 30).forEach((d, i) => { t += `*${pad(i + 1)}* ➜ ✅ ${d.quality}${d.size ? ` 💾 ${d.size}` : ''}${d.server ? ` (${d.server})` : ''}\n`; });
+  (locked || []).forEach(l => { t += `🔒 ${l.quality}${l.size ? ` 💾 ${l.size}` : ''} _(Premium)_\n`; });
+  t += `\n🔢 *Reply with a number*${FOOT}`;
+  const sent = await sendRich(ctx, chat, meta.poster || logoContent(), t, quoted);
+  addWait(ctx, chat, sent.key.id, 'dz_links', { meta, links: links.slice(0, 30) });
+  await sock.sendMessage(chat, { react: { text: '✅', key: quoted.key } }).catch(() => {});
+}
+
+async function handleDz(ctx, chat, msg, w, idx) {
+  const { sock } = ctx;
+  const quoted = msg;
+  const bad = n => sock.sendMessage(chat, { text: `❌ 1 - ${n} athara number ekak denna.` }, { quoted });
+  try {
+    // 1) search result chosen
+    if (w.stage === 'dz_search') {
+      const list = w.data.results;
+      if (!(idx >= 0 && idx < list.length)) return bad(list.length);
+      await sock.sendMessage(chat, { react: { text: '⏳', key: msg.key } }).catch(() => {});
+      const item = list[idx];
+      const isMovie = String(item.type).toLowerCase() === 'movie';
+      const d = (await dzGet(isMovie ? 'info' : 'tvshow', { url: item.url })).data;
+      if (!d) throw new Error('Details hamu unee naha.');
+      if (d.type === 'movie' || isMovie) {
+        const links = dzLinks(d.download_links);
+        if (!links.length) throw new Error('Download links hamu unee naha.');
+        return showDzLinks(ctx, chat, quoted, {
+          title: d.imdb_title || item.title, year: d.year || item.year, poster: d.poster || item.poster,
+          sub: `⭐ ${d.imdb_rating || 'N/A'}  •  ⏱ ${d.runtime || 'N/A'}  •  🎭 ${(d.genres || []).join(', ') || 'N/A'}`,
+        }, links, d.locked_qualities);
+      }
+      const t = `📺 *${d.imdb_title || item.title}* (${d.year || item.year || 'N/A'})\n⭐ ${d.imdb_rating || 'N/A'}  •  🎭 ${(d.genres || []).join(', ') || 'N/A'}\n\n📖 _${clip(d.description, 250)}_\n\n🔢 *Episode number ekata reply karanna (e.g. 1)*${FOOT}`;
+      const sent = await sendRich(ctx, chat, d.poster || item.poster || logoContent(), t, quoted);
+      return addWait(ctx, chat, sent.key.id, 'dz_ep', { show: d, item });
+    }
+
+    // 2) episode number typed
+    if (w.stage === 'dz_ep') {
+      const num = idx + 1;
+      if (num < 1) return bad(999);
+      await sock.sendMessage(chat, { react: { text: '⏳', key: msg.key } }).catch(() => {});
+      const ep = (await dzGet('episode', { url: w.data.show.url || w.data.item.url, ep: num, episode: num })).data;
+      const links = dzLinks(ep?.download_links);
+      if (!links.length) throw new Error(`Episode ${num} ekata links hamu unee naha.`);
+      return showDzLinks(ctx, chat, quoted, {
+        title: ep.series || w.data.show.imdb_title, poster: ep.poster || w.data.show.poster,
+        sub: `🎞 *Episode:* ${ep.episode || num}${ep.code ? ` (${ep.code})` : ''}`,
+      }, links);
+    }
+
+    // 3) quality chosen -> mega = link only, direct = download + send as document
+    if (w.stage === 'dz_links') {
+      const list = w.data.links;
+      if (!(idx >= 0 && idx < list.length)) return bad(list.length);
+      const dl = list[idx];
+      if (/mega\.nz/i.test(dl.link)) {
+        return sock.sendMessage(chat, { text: `✅ *Download Link Ready!*\n\n🎬 *${w.data.meta.title}*\n🎥 *Quality:* ${dl.quality}\n💾 *Size:* ${dl.size || 'N/A'}\n\n🔗 ${dl.link}\n\n💡 _Mega links must be opened in a browser._${FOOT}` }, { quoted });
+      }
+      await sock.sendMessage(chat, { react: { text: '⏳', key: msg.key } }).catch(() => {});
+      return sendFile(ctx, chat, quoted, { ...w.data.meta, site: 'DubZoneLK' }, dl);
+    }
+  } catch (e) {
+    await sock.sendMessage(chat, { react: { text: '❌', key: msg.key } }).catch(() => {});
+    await sock.sendMessage(chat, { text: `❌ *Error:* ${clip(e.message, 200)}${FOOT}` }, { quoted });
+  }
+}
+
+// ------------------------------------------------------------
+//  .react <channel url> <emojis>
+// ------------------------------------------------------------
+async function cmdReact(ctx, chat, msg, args) {
+  const { sock } = ctx;
+  const say = t => sock.sendMessage(chat, { text: t + FOOT }, { quoted: msg });
+  const url = args[0];
+  const emojis = args.slice(1).join('') || '❤️';
+  if (!url || !/whatsapp\.com\/channel\//i.test(url)) {
+    return say(`❌ *Usage:* ${PREFIX}react <channel_url> <emojis>\n\n📝 *Example:*\n${PREFIX}react https://whatsapp.com/channel/0029Vb76Ri8JkK7GrUmDbp1x/574 ❤️,🔥`);
+  }
+  if (!REACT_KEY) return say('❌ REACT_API_KEY .env eke set karala ne.');
+  await sock.sendMessage(chat, { react: { text: '⏳', key: msg.key } }).catch(() => {});
+  try {
+    const { data: res } = await web.get(WA_REACT_API, { params: { url, emojis, apikey: REACT_KEY }, timeout: 30000 });
+    if (res?.success && res.result?.ok) {
+      await sock.sendMessage(chat, { react: { text: '✅', key: msg.key } }).catch(() => {});
+      return say(`✅ *Reactions Sent Successfully!*\n\n🔗 *URL:* ${url}\n💖 *Emojis:* ${emojis}`);
+    }
+    await sock.sendMessage(chat, { react: { text: '⚠️', key: msg.key } }).catch(() => {});
+    return say(`⚠️ *Reaction Failed!*\n\n🔗 *URL:* ${url}\n❌ *Reason:* API returned HTTP ${res?.result?.http || 400}. (Check if the channel is public or the URL is valid)`);
+  } catch (e) {
+    await sock.sendMessage(chat, { react: { text: '❌', key: msg.key } }).catch(() => {});
+    return say(`❌ *API Error:* ${clip(e.message, 150)}`);
+  }
+}
+
 async function sendFile(ctx, chat, quoted, meta, dl) {
   const { sock } = ctx;
   const react = e => sock.sendMessage(chat, { react: { text: e, key: quoted.key } }).catch(() => {});
   const say = text => sock.sendMessage(chat, { text: text + FOOT }, { quoted });
+
+  // ⚡ already uploaded before? forward it instantly (few seconds, no download/upload)
+  const hitSent = sentCache.get(dl.link);
+  if (hitSent) {
+    try {
+      await sock.sendMessage(chat, { forward: hitSent }, { quoted });
+      await react('✅');
+      return;
+    } catch { sentCache.delete(dl.link); /* expired on WhatsApp servers -> normal path */ }
+  }
 
   let probe = null;
   try { probe = await probeUrl(dl.link); } catch { /* handled below */ }
@@ -458,22 +662,23 @@ async function sendFile(ctx, chat, quoted, meta, dl) {
   const fileName = `${base}${meta.year ? ` (${meta.year})` : ''} [${dl.tag}${dl.quality}].${ext}`.replace(/\s+/g, ' ');
   const size = probe.size || 0;
 
-  await say(`📥 *DOWNLOADING*\n\n🎬 ${clip(base, 50)}\n🎞️ ${dl.tag}${dl.quality}\n📊 ${size ? fmtBytes(size) : 'unknown size'}\n⚡ _${probe.ranges && size > PART_SIZE ? 'Turbo mode (parallel)' : 'Normal mode'}_\n\n_Poddak inna..._`);
-  await react('📥');
+  say(`📥 *DOWNLOADING*\n\n🎬 ${clip(base, 50)}\n🎞️ ${dl.tag}${dl.quality}\n📊 ${size ? fmtBytes(size) : 'unknown size'}\n⚡ _${probe.ranges && size > PART_SIZE ? 'Turbo mode (parallel)' : 'Normal mode'}_\n\n_Poddak inna..._`);
+  react('📥');
 
   const tmp = path.join(TMP_DIR, `${Date.now()}_${crypto.randomBytes(3).toString('hex')}.${ext}`);
   await fs.ensureDir(TMP_DIR);
   await dlSem.acquire();
   try {
     await fastDownload(probe.url, tmp, probe);
-    await react('📤');
-    const real = (await fs.stat(tmp)).size;
-    await sock.sendMessage(chat, {
+    react('📤');
+    const real = probe.size || (await fs.stat(tmp)).size;
+    const sent = await sock.sendMessage(chat, {
       document: { stream: fs.createReadStream(tmp) },
       mimetype: mime,
       fileName,
       caption: `🎬 *${meta.title}*${meta.year ? ` (${meta.year})` : ''}\n🎞️ *Quality:* ${dl.tag}${dl.quality}\n📊 *Size:* ${fmtBytes(real)}\n🗿 *Source:* ${meta.site || 'N/A'}${FOOT}`,
     }, { quoted });
+    rememberSent(dl.link, sent);
     await react('✅');
   } catch (e) {
     await react('❌');
@@ -489,9 +694,15 @@ async function sendFile(ctx, chat, quoted, meta, dl) {
 // ------------------------------------------------------------
 function cacheMsg(ctx, msg) {
   if (!msg.key?.id) return;
-  ctx.msgs.set(`${msg.key.remoteJid}:${msg.key.id}`, { msg, text: parseMsg(msg).text, ts: Date.now() });
-  if (ctx.msgs.size > 5000) { let n = 500; for (const k of ctx.msgs.keys()) { ctx.msgs.delete(k); if (--n <= 0) break; } }
+  const entry = { msg, text: parseMsg(msg).text, ts: Date.now() };
+  ctx.msgs.set(`${msg.key.remoteJid}:${msg.key.id}`, entry);
+  ctx.msgs.set(`*:${msg.key.id}`, entry);                // id-only index: chat jid can be @lid in one event and @s.whatsapp.net in another
+  if (ctx.msgs.size > 10000) { let n = 1000; for (const k of ctx.msgs.keys()) { ctx.msgs.delete(k); if (--n <= 0) break; } }
 }
+const findCached = (ctx, id, ...chats) => {
+  for (const c of chats) { const h = c && ctx.msgs.get(`${c}:${id}`); if (h) return h; }
+  return id ? ctx.msgs.get(`*:${id}`) : undefined;
+};
 const whoIs = (key, fallbackJid) => numOf(key?.participantAlt || key?.participant || key?.remoteJidAlt || fallbackJid);
 
 async function onRevoke(ctx, msg, pm) {
@@ -499,7 +710,7 @@ async function onRevoke(ctx, msg, pm) {
   const { sock } = ctx;
   const chat = msg.key.remoteJid;
   const id = pm.key?.id;
-  const hit = ctx.msgs.get(`${chat}:${id}`) || ctx.msgs.get(`${pm.key?.remoteJid}:${id}`);
+  const hit = findCached(ctx, id, chat, pm.key?.remoteJid);
   if (!hit || hit.msg.key.fromMe) return;
 
   const own = jidNormalizedUser(sock.user.id);
@@ -536,60 +747,111 @@ async function onRevoke(ctx, msg, pm) {
 }
 
 async function onEdit(ctx, key, editedContent) {
-  if (!ctx.settings.ANTI_EDIT || key?.fromMe) return;
+  if (!ctx.settings.ANTI_EDIT || key?.fromMe || !key?.id) return;
   const { sock } = ctx;
-  const chat = key.remoteJid, id = key.id;
   const newText = textOfContent(editedContent);
   if (!newText) return;
-  const hit = ctx.msgs.get(`${chat}:${id}`);
-  if (ctx.editSeen.get(id) === newText) return;          // duplicate event guard
-  ctx.editSeen.set(id, newText);
+  const hit = findCached(ctx, key.id, key.remoteJid);
+  if (hit?.msg.key.fromMe) return;
+  const chat = hit?.msg.key.remoteJid || key.remoteJid;
+  if (!chat) return;
+  if (ctx.editSeen.get(key.id) === newText) return;      // duplicate event guard (upsert + update both fire)
+  ctx.editSeen.set(key.id, newText);
   if (ctx.editSeen.size > 500) ctx.editSeen.delete(ctx.editSeen.keys().next().value);
-  if (!hit || hit.msg.key.fromMe) return;
+  if (hit && hit.text === newText) return;               // nothing really changed
 
   const own = jidNormalizedUser(sock.user.id);
   const isGrp = chat.endsWith('@g.us');
   let chatName = 'Private chat';
   if (isGrp) { try { chatName = (await sock.groupMetadata(chat)).subject; } catch { chatName = 'Group'; } }
+  const src = hit?.msg.key || key;
   await sock.sendMessage(own, {
     text: `╭━━〔 ✏️ *ANTI EDIT* 〕━━╮
-┃ 👤 *Edited by :* wa.me/${whoIs(hit.msg.key, chat)}${hit.msg.pushName ? ` (${hit.msg.pushName})` : ''}
+┃ 👤 *Edited by :* wa.me/${whoIs(src, chat)}${hit?.msg.pushName ? ` (${hit.msg.pushName})` : ''}
 ┃ 💬 *Chat      :* ${chatName}
 ┃ 🕒 *Time      :* ${colomboTime()}
 ╰━━━━━━━━━━━━━━━━╯
 
 🔴 *Before:*
-${hit.text || '_(empty)_'}
+${hit ? (hit.text || '_(empty)_') : '_(message was not seen by the bot)_'}
 
 🟢 *After:*
 ${newText}${FOOT}`,
   });
-  hit.text = newText;
+  if (hit) {
+    hit.text = newText;
+    // keep the stored message itself in sync so a later delete shows the newest text
+  }
 }
 
 async function onStatus(ctx, msg) {
-  if (msg.key.fromMe) return;
+  if (msg.key.fromMe || !msg.message) return;
   const { sock, settings } = ctx;
-  const who = msg.key.participant || msg.participant;
-  if (!who) return;
-  if (settings.STATUS_VIEW) await sock.readMessages([msg.key]).catch(() => {});
+  if (!settings.STATUS_VIEW && !settings.STATUS_LIKE) return;
+  // reactions / protocol events on statuses are not new statuses
+  const inner = unwrap(msg.message);
+  if (inner.protocolMessage || inner.reactionMessage || inner.senderKeyDistributionMessage && Object.keys(inner).length === 1) return;
+
+  // dedupe (the same status can arrive twice) + skip old backlog after a reconnect
+  if (ctx.statusSeen.has(msg.key.id)) return;
+  ctx.statusSeen.add(msg.key.id);
+  if (ctx.statusSeen.size > 1000) ctx.statusSeen.delete(ctx.statusSeen.values().next().value);
+  const ts = Number(msg.messageTimestamp?.low ?? msg.messageTimestamp ?? 0);
+  if (ts && Date.now() / 1000 - ts > 15 * 60) return;
+
+  // poster can be a @lid id; the phone-number jid (participantAlt) is what statusJidList needs
+  const poster = msg.key.participant || msg.participant;
+  const posterPn = msg.key.participantAlt || poster;
+  if (!poster) return;
+  const own = jidNormalizedUser(sock.user.id);
+
+  if (settings.STATUS_VIEW) {
+    await sleep(500 + Math.random() * 1500);
+    await sock.readMessages([{ remoteJid: 'status@broadcast', id: msg.key.id, participant: poster, fromMe: false }])
+      .catch(e => console.error(`[${ctx.number}] status view failed:`, e?.message));
+  }
   if (settings.STATUS_LIKE) {
-    await sleep(800 + Math.random() * 1800);
+    await sleep(1000 + Math.random() * 2000);
     const emoji = LIKE_EMOJIS[Math.floor(Math.random() * LIKE_EMOJIS.length)];
-    await sock.sendMessage('status@broadcast', { react: { text: emoji, key: msg.key } },
-      { statusJidList: [who, jidNormalizedUser(sock.user.id)] }).catch(() => {});
+    await sock.sendMessage('status@broadcast',
+      { react: { text: emoji, key: { remoteJid: 'status@broadcast', id: msg.key.id, participant: poster, fromMe: false } } },
+      { statusJidList: [...new Set([poster, posterPn, own].filter(Boolean))] })
+      .catch(e => console.error(`[${ctx.number}] status like failed:`, e?.message));
   }
 }
 
 async function cmdVV(ctx, chat, msg, p) {
   const { sock } = ctx;
-  if (!p.quoted) return sock.sendMessage(chat, { text: `👁️ View-once message ekakata *reply* karala ${PREFIX}vv kiyanna.${FOOT}` }, { quoted: msg });
-  const inner = unwrap(p.quoted);
-  const mk = ['imageMessage', 'videoMessage', 'audioMessage'].find(k => inner[k]);
-  if (!mk) return sock.sendMessage(chat, { text: `❌ Meka image / video / audio view-once ekak neme.${FOOT}` }, { quoted: msg });
+  const say = t => sock.sendMessage(chat, { text: `${t}${FOOT}` }, { quoted: msg });
+  if (!p.quoted && !p.stanzaId) return say(`👁️ View-once message ekakata *reply* karala ${PREFIX}vv kiyanna.`);
+
+  // 1) the full original message the bot already saw (best: still has mediaKey + directPath)
+  const hit = findCached(ctx, p.stanzaId, chat);
+  const sources = [];
+  if (hit?.msg?.message) sources.push(hit.msg);
+  // 2) fallback: the quoted copy inside the reply
+  if (p.quoted) sources.push({ key: { remoteJid: chat, id: p.stanzaId, participant: p.ctx?.participant, fromMe: false }, message: p.quoted });
+
+  const MK = ['imageMessage', 'videoMessage', 'audioMessage'];
+  let picked = null;
+  for (const src of sources) {
+    const inner = unwrap(src.message);
+    const mk = MK.find(k => inner[k]);
+    if (mk) { picked = { src, inner, mk }; break; }
+  }
+  if (!picked) return say('❌ Meka image / video / audio view-once ekak neme.');
+
+  const { inner, mk } = picked;
+  let buf = null, lastErr = null;
+  for (const src of sources) {
+    try {
+      buf = await downloadMediaMessage(src, 'buffer', {}, { logger, reuploadRequest: sock.updateMediaMessage });
+      if (buf?.length) break;
+    } catch (e) { lastErr = e; }
+  }
+  if (!buf?.length) return say(`❌ View-once eka ganna beri una (${clip(lastErr?.message || 'media expired', 80)}).\n💡 Bot online inna welawe awapu view-once walata witharai wada karanne.`);
+
   try {
-    const fake = { key: { remoteJid: chat, id: p.stanzaId, participant: p.ctx?.participant }, message: p.quoted };
-    const buf = await downloadMediaMessage(fake, 'buffer', {}, { logger, reuploadRequest: sock.updateMediaMessage });
     const own = jidNormalizedUser(sock.user.id);
     const cap = `👁️ *VIEW ONCE UNLOCKED*\n${inner[mk].caption || ''}${FOOT}`;
     if (mk === 'imageMessage') await sock.sendMessage(own, { image: buf, caption: cap });
@@ -597,8 +859,62 @@ async function cmdVV(ctx, chat, msg, p) {
     else await sock.sendMessage(own, { audio: buf, mimetype: 'audio/mp4', ptt: !!inner.audioMessage.ptt });
     await sock.sendMessage(chat, { react: { text: '✅', key: msg.key } }).catch(() => {});
   } catch (e) {
-    await sock.sendMessage(chat, { text: `❌ View-once eka ganna beri una (${clip(e.message, 80)})${FOOT}` }, { quoted: msg });
+    await say(`❌ Send karanna beri una (${clip(e.message, 80)})`);
   }
+}
+
+
+// ------------------------------------------------------------
+//  Extra features (all switchable from .setting or /setting)
+// ------------------------------------------------------------
+async function groupMeta(ctx, jid) {
+  const c = ctx.gm.get(jid);
+  if (c && c.exp > Date.now()) return c.v;
+  const v = await ctx.sock.groupMetadata(jid);
+  ctx.gm.set(jid, { v, exp: Date.now() + 60000 });
+  return v;
+}
+const idsOf = p => [p.id, p.phoneNumber, p.lid, p.jid].filter(Boolean).map(numOf);
+
+async function antiLink(ctx, chat, msg, sender, text) {
+  const { sock } = ctx;
+  if (!LINK_RE.test(text)) return;
+  const gm = await groupMeta(ctx, chat);
+  const admins = new Set(gm.participants.filter(x => x.admin).flatMap(idsOf));
+  const me = [numOf(sock.user?.id), numOf(sock.user?.lid)].filter(Boolean);
+  if (!me.some(i => admins.has(i))) return;                        // bot is not admin -> cannot delete
+  const who = [numOf(sender), numOf(msg.key.participantAlt), numOf(msg.key.participant)].filter(Boolean);
+  if (who.some(i => admins.has(i))) return;                        // admins may post links
+  await sock.sendMessage(chat, { delete: msg.key }).catch(() => {});
+  await sock.sendMessage(chat, { text: `🚫 @${numOf(sender)} links allowed na!`, mentions: [sender] }).catch(() => {});
+}
+
+function fakePresence(ctx, chat) {
+  const st = ctx.settings.AUTO_TYPING ? 'composing' : ctx.settings.AUTO_RECORDING ? 'recording' : null;
+  if (!st) return;
+  ctx.sock.sendPresenceUpdate(st, chat).catch(() => {});
+  setTimeout(() => {
+    ctx.sock.sendPresenceUpdate('paused', chat).catch(() => {});
+    ctx.sock.sendPresenceUpdate('unavailable').catch(() => {});
+  }, 4000);
+}
+
+function settingsText(ctx) {
+  const on = v => (v ? '✅' : '❌');
+  let t = `⚙️ *${BOT_NAME} SETTINGS*\n`, group = '';
+  for (const d of SETTING_DEFS) {
+    if (d.group !== group) { group = d.group; t += `\n*${group}*\n`; }
+    t += `${on(ctx.settings[d.key])} ${d.label} → \`${PREFIX}${d.cmd} on/off\`${d.warn ? ' ⚠️' : ''}\n`;
+  }
+  return t + `\n💡 _${PREFIX}setting <name> on/off_  •  🌐 /setting${FOOT}`;
+}
+
+export function setSettings(number, changes) {
+  const ctx = sessions.get(number);
+  if (!ctx) return null;
+  for (const d of SETTING_DEFS) if (typeof changes?.[d.key] === 'boolean') ctx.settings[d.key] = changes[d.key];
+  saveSettings(number, ctx.settings);
+  return ctx.settings;
 }
 
 // ------------------------------------------------------------
@@ -610,7 +926,7 @@ async function onMessage(ctx, msg, type) {
   const chat = msg.key.remoteJid;
   if (!chat || chat.endsWith('@newsletter')) return;
 
-  if (chat === 'status@broadcast') { if (type === 'notify') await onStatus(ctx, msg); return; }
+  if (chat === 'status@broadcast') { onStatus(ctx, msg).catch(e => console.error('status error:', e?.message)); return; }   // not awaited: it sleeps, must not block other messages
 
   const pm = unwrap(msg.message).protocolMessage;
   if (pm) {
@@ -629,6 +945,17 @@ async function onMessage(ctx, msg, type) {
   const p = parseMsg(msg);
   const sender = msg.key.participantAlt || msg.key.participant || msg.key.remoteJidAlt || chat;
   const isOwner = !!msg.key.fromMe || ctx.owners.has(numOf(sender));
+
+  if (ctx.settings.PRIVATE_MODE && !isOwner) return;              // private mode: owner only
+
+  if (!msg.key.fromMe) {
+    if (ctx.settings.AUTO_READ) sock.readMessages([msg.key]).catch(() => {});
+    if (ctx.settings.ANTI_LINK && chat.endsWith('@g.us') && p.text) await antiLink(ctx, chat, msg, sender, p.text).catch(() => {});
+    if (ctx.settings.AUTO_REACT && p.text && !p.text.startsWith(PREFIX) && Date.now() - (ctx.lastReact.get(chat) || 0) > 4000) {
+      ctx.lastReact.set(chat, Date.now());
+      sock.sendMessage(chat, { react: { text: LIKE_EMOJIS[Math.floor(Math.random() * LIKE_EMOJIS.length)], key: msg.key } }).catch(() => {});
+    }
+  }
 
   // ----- number replies (search / episode / quality) -----
   let wid = null;
@@ -652,6 +979,20 @@ async function onMessage(ctx, msg, type) {
   ctx.cd.set(sender, Date.now());
 
   const reply = c => sock.sendMessage(chat, c, { quoted: msg });
+  fakePresence(ctx, chat);
+
+  if (['setting', 'settings'].includes(cmd)) {
+    if (!isOwner) return reply({ text: `🔒 Owner only command.${FOOT}` });
+    if (!args.length) return reply({ text: settingsText(ctx) });
+    const name = args[0].toLowerCase();
+    const key = TOGGLES[name] || SETTING_DEFS.find(d => d.key.toLowerCase() === name)?.key;
+    if (!key) return reply({ text: `❌ Unknown setting.\n\n${settingsText(ctx)}` });
+    const a = String(args[1] || '').toLowerCase();
+    if (!['on', 'off'].includes(a)) return reply({ text: `⚙️ *${TOGGLE_NAMES[key]}* is ${ctx.settings[key] ? '✅ ON' : '❌ OFF'}\nUse: ${PREFIX}setting ${TOGGLE_NAMES[key]} on/off${FOOT}` });
+    ctx.settings[key] = a === 'on';
+    await saveSettings(ctx.number, ctx.settings);
+    return reply({ text: `⚙️ *${TOGGLE_NAMES[key]}* → ${ctx.settings[key] ? '✅ ON' : '❌ OFF'}${FOOT}` });
+  }
 
   if (['menu', 'help', 'start'].includes(cmd)) return reply({ image: logoContent(), caption: menuText(ctx) }).catch(() => reply({ text: menuText(ctx) }));
 
@@ -667,6 +1008,13 @@ async function onMessage(ctx, msg, type) {
 
   if (['movie', 'm', 'mv', 'film', 'tv'].includes(cmd)) return cmdMovie(ctx, chat, msg, args.join(' '), ALL_SOURCES);
   if (SOURCE_BY_CMD[cmd]) return cmdMovie(ctx, chat, msg, args.join(' '), [SOURCE_BY_CMD[cmd]]);
+
+  if (cmd === 'dz') return cmdDz(ctx, chat, msg, args.join(' '));
+
+  if (cmd === 'react') {
+    if (!isOwner) return reply({ text: `🔒 Owner only command.${FOOT}` });   // uses a paid API key
+    return cmdReact(ctx, chat, msg, args);
+  }
 
   if (cmd === 'vv') {
     if (!isOwner) return reply({ text: `🔒 Owner only command.${FOOT}` });
@@ -703,7 +1051,7 @@ async function startBot(number, res = null, attempt = 0) {
     number, sock: null, open: false, attempt,
     settings: old?.settings || await loadSettings(number),
     owners: new Set([number, ...OWNER_ENV]),
-    msgs: new Map(), editSeen: new Map(), waiting: new Map(), lastWait: new Map(), cd: new Map(),
+    msgs: new Map(), editSeen: new Map(), statusSeen: new Set(), waiting: new Map(), lastWait: new Map(), cd: new Map(), gm: new Map(), lastReact: new Map(),
   };
   sessions.set(number, ctx);
 
@@ -726,6 +1074,31 @@ async function startBot(number, res = null, attempt = 0) {
     for (const m of messages) {
       try { await onMessage(ctx, m, type); }
       catch (e) { console.error(`[${number}] msg error:`, e?.message); }
+    }
+  });
+  // 📵 anti-call
+  sock.ev.on('call', async calls => {
+    if (!ctx.settings.ANTI_CALL) return;
+    for (const c of calls) {
+      if (c.status !== 'offer' || ctx.owners.has(numOf(c.from))) continue;
+      try {
+        await sock.rejectCall(c.id, c.from);
+        await sock.sendMessage(c.from, { text: `📵 Calls allowed na. Message ekak yawanna.${FOOT}` });
+      } catch { /* ignore */ }
+    }
+  });
+  // 👋 welcome / goodbye
+  sock.ev.on('group-participants.update', async ev => {
+    if (!ctx.settings.WELCOME || !['add', 'remove'].includes(ev.action)) return;
+    let name = 'the group';
+    try { name = (await groupMeta(ctx, ev.id)).subject; } catch { /* ignore */ }
+    for (const part of ev.participants || []) {
+      const jid = typeof part === 'string' ? part : (part.phoneNumber || part.id);
+      if (numOf(jid) === numOf(sock.user?.id)) continue;
+      await sock.sendMessage(ev.id, {
+        text: ev.action === 'add' ? `👋 Welcome @${numOf(jid)} to *${name}*! 🎬\n\n_${PREFIX}menu_ kiyala type karanna.${FOOT}` : `😢 @${numOf(jid)} left *${name}*.${FOOT}`,
+        mentions: [jid],
+      }).catch(() => {});
     }
   });
   // fallback path for edits (some versions deliver them here)
@@ -854,6 +1227,42 @@ router.get('/', async (req, res) => {
     console.error('pair error:', e?.message);
     if (!res.headersSent) res.status(500).json({ error: 'Server error. Try again in a minute.' });
   }
+});
+
+// ---------- 🌐 /setting panel API (protected by ADMIN_KEY) ----------
+const ADMIN_KEY = process.env.ADMIN_KEY || '';
+const badAuth = new Map();
+function adminGuard(req, res) {
+  if (!ADMIN_KEY) { res.status(503).json({ error: 'ADMIN_KEY is not set in .env' }); return false; }
+  const now = Date.now();
+  const fails = (badAuth.get(req.ip) || []).filter(t => now - t < 10 * 60 * 1000);
+  if (fails.length >= 8) { res.status(429).json({ error: 'Too many wrong keys. Wait 10 minutes.' }); return false; }
+  const k = Buffer.from(String(req.headers['x-admin-key'] || ''));
+  const a = Buffer.from(ADMIN_KEY);
+  if (k.length !== a.length || !crypto.timingSafeEqual(k, a)) {
+    fails.push(now); badAuth.set(req.ip, fails);
+    res.status(401).json({ error: 'Wrong admin key.' }); return false;
+  }
+  return true;
+}
+const panelData = ctx => ({
+  online: ctx.open,
+  defs: SETTING_DEFS.map(({ key, label, desc, group, warn }) => ({ key, label, desc, group, warn: warn || '' })),
+  values: ctx.settings,
+});
+router.get('/settings', (req, res) => {
+  if (!adminGuard(req, res)) return;
+  const n = String(req.query.number || '').replace(/\D/g, '');
+  const ctx = sessions.get(n);
+  if (!ctx) return res.status(404).json({ error: 'This number is not paired with the bot.' });
+  res.set('Cache-Control', 'no-store').json(panelData(ctx));
+});
+router.post('/settings', (req, res) => {
+  if (!adminGuard(req, res)) return;
+  const n = String(req.body?.number || '').replace(/\D/g, '');
+  if (!sessions.get(n)) return res.status(404).json({ error: 'This number is not paired with the bot.' });
+  setSettings(n, req.body?.changes);
+  res.json(panelData(sessions.get(n)));
 });
 
 router.get('/status', (req, res) => res.set('Cache-Control', 'no-store').json({
