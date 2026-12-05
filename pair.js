@@ -58,7 +58,6 @@ const PART_SIZE = 8 * 1024 * 1024;               // parallel download chunk
 const MAX_PARTS = 16;                            // up to 16 simultaneous connections
 const WAIT_TTL = 10 * 60 * 1000;
 
-const FOOT = `\n\n> ${BOT_NAME} • DEV BY ${DEV}`;
 const logger = pino({ level: 'silent' });
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
 
@@ -283,20 +282,74 @@ const SETTING_DEFS = [
   { key: 'PRIVATE_MODE', cmd: 'privatemode', group: 'Mode', label: 'Private Mode', desc: 'Only the owner can use the bot', def: false },
   ...Object.entries(SOURCES).map(([id, x]) => ({ key: `SRC_${id}`, cmd: `src_${id}`, group: 'Movie sources', label: x.label, desc: `Search & download from ${x.label}`, def: true })),
 ];
-const DEFAULT_SETTINGS = Object.fromEntries(SETTING_DEFS.map(d => [d.key, d.def]));
+const LIKE_EMOJIS = ['❤️', '🔥', '😍', '👍', '😂', '💕', '🎉', '✨'];
+// text settings (editable from WhatsApp number menu: .setting)
+const DEFAULT_MOVIE_CAPTION = '🎬 *{title}* {year}\n🎞️ *Quality:* {quality}\n📊 *Size:* {size}\n🗿 *Source:* {source}';
+const TEXT_DEFS = [
+  { key: 'BOT_NAME', label: 'Bot name', def: '', hint: 'Menu / alive / footer wala pennana nama.' },
+  { key: 'FOOTER', label: 'Message footer', def: '', hint: 'Hama bot message ekema yata thiyena footer eka.' },
+  { key: 'MOVIE_FOOTER', label: 'Movie footer', def: '', hint: 'Movie file / post caption eke yata footer eka.' },
+  { key: 'MOVIE_CAPTION', label: 'Movie caption', def: '', hint: 'Placeholders: {title} {year} {quality} {size} {source} {bot} {dev}' },
+  { key: 'STATUS_EMOJIS', label: 'Status react emojis', def: '', hint: 'Emoji space walin wen karala denna. Eg: ❤️ 🔥 😍' },
+];
+const DEFAULT_SETTINGS = {
+  ...Object.fromEntries(SETTING_DEFS.map(d => [d.key, d.def])),
+  ...Object.fromEntries(TEXT_DEFS.map(d => [d.key, d.def])),
+  MOVIE_GROUP: '', MOVIE_GROUP_NAME: '',
+};
+const botName = ctx => ctx?.settings?.BOT_NAME || BOT_NAME;
+const foot = ctx => `\n\n> ${ctx?.settings?.FOOTER || `${botName(ctx)} • DEV BY ${DEV}`}`;
+const movieFoot = ctx => `\n\n> ${ctx?.settings?.MOVIE_FOOTER || ctx?.settings?.FOOTER || `${botName(ctx)} • DEV BY ${DEV}`}`;
+const statusEmojis = ctx => {
+  const l = String(ctx?.settings?.STATUS_EMOJIS || '').split(/[\s,]+/).filter(Boolean);
+  return l.length ? l : LIKE_EMOJIS;
+};
+function movieCaption(ctx, meta, dl, size) {
+  const v = {
+    title: meta.title || 'Movie', year: meta.year ? `(${meta.year})` : '', quality: `${dl.tag || ''}${dl.quality || ''}`.trim(),
+    size: fmtBytes(size), source: meta.site || 'N/A', bot: botName(ctx), dev: DEV,
+  };
+  const tpl = ctx.settings.MOVIE_CAPTION || DEFAULT_MOVIE_CAPTION;
+  return tpl.replace(/\{(\w+)\}/g, (m, k) => (k in v ? v[k] : m)).replace(/[ \t]+\n/g, '\n').trim() + movieFoot(ctx);
+}
 const TOGGLES = { statusview: 'STATUS_VIEW', statuslike: 'STATUS_LIKE', private: 'PRIVATE_MODE' };
 const TOGGLE_NAMES = {};
 for (const d of SETTING_DEFS) { TOGGLES[d.cmd] = d.key; TOGGLE_NAMES[d.key] = d.cmd; }
 const LINK_RE = /(https?:\/\/|chat\.whatsapp\.com\/|www\.)\S+/i;
-const LIKE_EMOJIS = ['❤️', '🔥', '😍', '👍', '😂', '💕', '🎉', '✨'];
 const botCount = () => [...sessions.values()].filter(c => c.open).length;
 
 const sessionDir = n => path.join(SESS_DIR, `session_${n}`);
-async function loadSettings(n) {
-  try { return { ...DEFAULT_SETTINGS, ...(await fs.readJson(path.join(sessionDir(n), 'bot-settings.json'))) }; }
-  catch { return { ...DEFAULT_SETTINGS }; }
+
+// ---------- 🍃 MongoDB (optional): settings survive Heroku / Render restarts ----------
+const MONGO_URI = process.env.MONGO_URI || '';
+let mongoCol = null;
+async function initMongo() {
+  if (!MONGO_URI) { console.log('ℹ️ MONGO_URI not set - settings are saved in local files only'); return; }
+  try {
+    const { MongoClient } = await import('mongodb');
+    const client = new MongoClient(MONGO_URI, { serverSelectionTimeoutMS: 8000 });
+    await client.connect();
+    mongoCol = client.db(process.env.MONGO_DB || 'shaggy_bot').collection('settings');
+    console.log('🍃 MongoDB connected - settings are saved in the database');
+  } catch (e) { console.error('⚠️ MongoDB connect failed, using local files:', e?.message); }
 }
-const saveSettings = (n, s) => fs.writeJson(path.join(sessionDir(n), 'bot-settings.json'), s).catch(() => {});
+await initMongo();
+
+async function loadSettings(n) {
+  let saved = null, fromDb = false;
+  if (mongoCol) {
+    try { const d = await mongoCol.findOne({ _id: n }); if (d?.settings) { saved = d.settings; fromDb = true; } }
+    catch (e) { console.error(`[${n}] mongo load failed:`, e?.message); }
+  }
+  if (!saved) { try { saved = await fs.readJson(path.join(sessionDir(n), 'bot-settings.json')); } catch { /* first run */ } }
+  const settings = { ...DEFAULT_SETTINGS, ...(saved || {}) };
+  if (mongoCol && saved && !fromDb) saveSettings(n, settings);   // migrate old file settings into the database
+  return settings;
+}
+async function saveSettings(n, s) {
+  if (mongoCol) await mongoCol.updateOne({ _id: n }, { $set: { settings: s, updated: new Date() } }, { upsert: true }).catch(e => console.error(`[${n}] mongo save failed:`, e?.message));
+  await fs.ensureDir(sessionDir(n)).then(() => fs.writeJson(path.join(sessionDir(n), 'bot-settings.json'), s)).catch(() => {});
+}
 
 // ------------------------------------------------------------
 //  Menu
@@ -305,7 +358,7 @@ function menuText(ctx) {
   const s = ctx.settings, on = v => (v ? '✅ ON' : '❌ OFF');
   const P = PREFIX;
   const srcLines = Object.values(SOURCES).map(x => `┃ ${P}${x.cmds[0]}  _(${x.label})_`).join('\n');
-  return `╭━━━〔 🎬 *${BOT_NAME}* 🎬 〕━━━╮
+  return `╭━━━〔 🎬 *${botName(ctx)}* 🎬 〕━━━╮
 ┃ 👑 *Dev :* ${DEV}
 ┃ ⏱️ *Uptime :* ${fmtUptime(process.uptime())}
 ┃ 🔰 *Prefix :* ${P}
@@ -316,6 +369,8 @@ function menuText(ctx) {
 ┃ ${P}m <name>
 ${srcLines}
 ┃ ${P}dz <name>  _(DubZoneLK)_
+┃ ${P}moviesend <group link>  _(owner · movie group set)_
+┃ ${P}send <name>  _(owner · movie group ekata)_
 ╰━━━━━━━━━━━━━━━
 
 ╭━━〔 🧰 *TOOLS* 〕
@@ -330,7 +385,7 @@ ${SETTING_DEFS.filter(d => !d.key.startsWith('SRC_')).map(d => `┃ ${P}${d.cmd}
 ┃ 🌐 _Web panel:_ /setting
 ╰━━━━━━━━━━━━━━━
 
-💡 _Movie ekak search karala, awashya number ekata reply karanna._${FOOT}`;
+💡 _Movie ekak search karala, awashya number ekata reply karanna._${foot(ctx)}`;
 }
 
 
@@ -377,13 +432,13 @@ async function sendRich(ctx, chat, image, caption, quoted) {
   return sock.sendMessage(chat, { text: caption }, { quoted });
 }
 
-async function cmdMovie(ctx, chat, msg, query, sourceIds) {
+async function cmdMovie(ctx, chat, msg, query, sourceIds, dest = null) {
   const { sock } = ctx;
   if (!query) {
-    return sock.sendMessage(chat, { text: `🎬 *Movie / TV nama denna!*\n\nEg: ${PREFIX}movie Avatar\n    ${PREFIX}m Vikings${FOOT}` }, { quoted: msg });
+    return sock.sendMessage(chat, { text: `🎬 *Movie / TV nama denna!*\n\nEg: ${PREFIX}movie Avatar\n    ${PREFIX}m Vikings${foot(ctx)}` }, { quoted: msg });
   }
   sourceIds = sourceIds.filter(id => ctx.settings[`SRC_${id}`] !== false);
-  if (!sourceIds.length) return sock.sendMessage(chat, { text: `🚫 Me source eka owner disable karala thiyenne.${FOOT}` }, { quoted: msg });
+  if (!sourceIds.length) return sock.sendMessage(chat, { text: `🚫 Me source eka owner disable karala thiyenne.${foot(ctx)}` }, { quoted: msg });
   await sock.sendMessage(chat, { react: { text: '🔍', key: msg.key } }).catch(() => {});
 
   const settled = await Promise.allSettled(sourceIds.map(id => withTimeout(searchSource(id, query), 18000)));
@@ -392,23 +447,24 @@ async function cmdMovie(ctx, chat, msg, query, sourceIds) {
 
   if (!results.length) {
     await sock.sendMessage(chat, { react: { text: '❌', key: msg.key } }).catch(() => {});
-    return sock.sendMessage(chat, { text: `❌ *No results* for _${query}_\n\n💡 Spelling balanna / English nama danna.${FOOT}` }, { quoted: msg });
+    return sock.sendMessage(chat, { text: `❌ *No results* for _${query}_\n\n💡 Spelling balanna / English nama danna.${foot(ctx)}` }, { quoted: msg });
   }
 
-  let t = `🎬 *SEARCH RESULTS*\n🔎 _${clip(query, 40)}_  •  ${results.length} found\n\n`;
+  let t = `🎬 *SEARCH RESULTS*\n🔎 _${clip(query, 40)}_  •  ${results.length} found\n${dest ? `📤 *Send to:* ${dest.name}\n` : ''}\n`;
   results.forEach((it, i) => {
     t += `*${pad(i + 1)}* ➜ ${isSeries(it) ? '📺' : '🎥'} ${clip(it.title, 44)}${it.year ? ` (${it.year})` : ''}\n`;
     t += `      ↳ _${SOURCES[it.site].label}_${it.imdb ? ` • ⭐ ${it.imdb}` : ''}\n`;
   });
-  t += `\n🔢 *Reply with a number*${FOOT}`;
+  t += `\n🔢 *Reply with a number*${foot(ctx)}`;
 
   const sent = await sendRich(ctx, chat, results[0].image || logoContent(), t, msg);
-  addWait(ctx, chat, sent.key.id, 'search', { results });
+  addWait(ctx, chat, sent.key.id, 'search', { results, dest });
 }
 
 async function handlePick(ctx, chat, msg, w, idx) {
   const { sock } = ctx;
   const quoted = msg;
+  if (w.stage === 'settings') return handleSettingsPick(ctx, chat, msg, w, idx);
   if (w.stage.startsWith('dz_')) return handleDz(ctx, chat, msg, w, idx);
   const list = w.stage === 'search' ? w.data.results : w.stage === 'episodes' ? w.data.episodes : w.data.links;
   if (!(idx >= 0 && idx < list.length)) {
@@ -433,9 +489,9 @@ async function handlePick(ctx, chat, msg, w, idx) {
           let t = `📺 *${info.title || item.title}*\n⭐ ${info.rating || info.imdb || 'N/A'}  •  📅 ${info.year || 'N/A'}\n🎭 ${(info.genres || []).join(', ') || 'N/A'}\n\n*📂 EPISODES (${eps.length})*\n`;
           eps.slice(0, 80).forEach((e, i) => { t += `*${pad(i + 1)}* ➜ ${clip(e.name, 40)}\n`; });
           if (eps.length > 80) t += `_...tawath ${eps.length - 80}k thiyenawa_\n`;
-          t += `\n🔢 *Episode number ekata reply karanna*${FOOT}`;
+          t += `\n🔢 *Episode number ekata reply karanna*${foot(ctx)}`;
           const sent = await sendRich(ctx, chat, info.image || item.image || logoContent(), t, quoted);
-          addWait(ctx, chat, sent.key.id, 'episodes', { episodes: eps, site: item.site, title: info.title || item.title, poster: info.image || item.image });
+          addWait(ctx, chat, sent.key.id, 'episodes', { episodes: eps, site: item.site, title: info.title || item.title, poster: info.image || item.image, dest: w.data.dest });
           return;
         }
       }
@@ -450,7 +506,7 @@ async function handlePick(ctx, chat, msg, w, idx) {
         imdb: info.imdb || info.rating || item.imdb, poster: info.image || item.image,
         genres: (info.genres || info.tags || []).join?.(', ') || '', story: info.story, site: src.label,
         duration: info.duration, lang: info.language,
-      }, links);
+      }, links, w.data.dest);
     }
 
     // ---------- 2) an episode was chosen ----------
@@ -460,20 +516,20 @@ async function handlePick(ctx, chat, msg, w, idx) {
       const d = await cached(`ep:${ep.url}`, 15 * 60 * 1000, () => api(`${src.p}/tv/dl`, ep.url));
       const links = normalizeLinks(d?.data);
       if (!links.length) throw new Error('Me episode ekata links hamu unee naha.');
-      return showLinks(ctx, chat, quoted, { title: `${w.data.title} - ${ep.name}`, poster: w.data.poster, site: src.label }, links);
+      return showLinks(ctx, chat, quoted, { title: `${w.data.title} - ${ep.name}`, poster: w.data.poster, site: src.label }, links, w.data.dest);
     }
 
     // ---------- 3) a quality was chosen -> send the file ----------
     if (w.stage === 'links') {
-      return sendFile(ctx, chat, quoted, w.data.meta, list[idx]);
+      return sendFile(ctx, chat, quoted, w.data.meta, list[idx], w.data.dest);
     }
   } catch (e) {
     await sock.sendMessage(chat, { react: { text: '❌', key: msg.key } }).catch(() => {});
-    await sock.sendMessage(chat, { text: `❌ *Error:* ${clip(e.message, 200)}${FOOT}` }, { quoted });
+    await sock.sendMessage(chat, { text: `❌ *Error:* ${clip(e.message, 200)}${foot(ctx)}` }, { quoted });
   }
 }
 
-async function showLinks(ctx, chat, quoted, meta, links) {
+async function showLinks(ctx, chat, quoted, meta, links, dest = null) {
   const { sock } = ctx;
   let t = `🎬 *${meta.title}*${meta.year ? ` (${meta.year})` : ''}\n`;
   if (meta.imdb) t += `⭐ *IMDb:* ${meta.imdb}\n`;
@@ -481,16 +537,17 @@ async function showLinks(ctx, chat, quoted, meta, links) {
   if (meta.duration) t += `⏳ *Duration:* ${meta.duration}\n`;
   if (meta.lang) t += `🗣️ *Lang:* ${meta.lang}\n`;
   t += `🗿 *Source:* ${meta.site}\n`;
+  if (dest) t += `📤 *Send to:* ${dest.name}\n`;
   if (meta.story) t += `\n📖 _${clip(meta.story, 220)}_\n`;
   t += `\n*📥 SELECT QUALITY (${links.length})*\n`;
   links.slice(0, 40).forEach((d, i) => {
     const ic = /1080|2160|4k/i.test(d.quality) ? '🔥' : /720/.test(d.quality) ? '💎' : '📱';
     t += `*${pad(i + 1)}* ➜ ${ic} ${d.tag}${d.quality}${d.size ? ` 💾 ${d.size}` : ''}\n`;
   });
-  t += `\n🔢 *Reply with a number*${FOOT}`;
+  t += `\n🔢 *Reply with a number*${foot(ctx)}`;
   const shown = links.slice(0, 40);
   const sent = await sendRich(ctx, chat, meta.poster || logoContent(), t, quoted);
-  addWait(ctx, chat, sent.key.id, 'links', { meta, links: shown });
+  addWait(ctx, chat, sent.key.id, 'links', { meta, links: shown, dest });
   await sock.sendMessage(chat, { react: { text: '✅', key: quoted.key } }).catch(() => {});
 }
 
@@ -505,8 +562,8 @@ const dzGet = async (p, params) => {
 
 async function cmdDz(ctx, chat, msg, query) {
   const { sock } = ctx;
-  if (!DZ_KEY) return sock.sendMessage(chat, { text: `❌ DZ_API_KEY .env eke set karala ne.${FOOT}` }, { quoted: msg });
-  if (!query) return sock.sendMessage(chat, { text: `❌ *Usage:* ${PREFIX}dz <name>\n\n📝 *Example:*\n${PREFIX}dz heirs${FOOT}` }, { quoted: msg });
+  if (!DZ_KEY) return sock.sendMessage(chat, { text: `❌ DZ_API_KEY .env eke set karala ne.${foot(ctx)}` }, { quoted: msg });
+  if (!query) return sock.sendMessage(chat, { text: `❌ *Usage:* ${PREFIX}dz <name>\n\n📝 *Example:*\n${PREFIX}dz heirs${foot(ctx)}` }, { quoted: msg });
   await sock.sendMessage(chat, { react: { text: '🔍', key: msg.key } }).catch(() => {});
   try {
     const res = await cached(`dz:${query.toLowerCase()}`, 10 * 60 * 1000, async () => {
@@ -514,14 +571,14 @@ async function cmdDz(ctx, chat, msg, query) {
       return r.data;
     });
     const results = (res?.status && Array.isArray(res.results)) ? res.results.slice(0, 10) : [];
-    if (!results.length) return sock.sendMessage(chat, { text: `❌ *No results for:* ${query}${FOOT}` }, { quoted: msg });
+    if (!results.length) return sock.sendMessage(chat, { text: `❌ *No results for:* ${query}${foot(ctx)}` }, { quoted: msg });
     let t = `🎬 *DUBZONELK SEARCH*\n📋 « ${query} »\n\n`;
     results.forEach((it, i) => { t += `*${pad(i + 1)}* ➜ ${clip(it.title, 45)}\n      📅 ${it.year || 'N/A'} • 🎞 ${it.type || 'N/A'}\n`; });
-    t += `\n🔢 *Reply with a number*${FOOT}`;
+    t += `\n🔢 *Reply with a number*${foot(ctx)}`;
     const sent = await sendRich(ctx, chat, results[0].poster, t, msg);
     addWait(ctx, chat, sent.key.id, 'dz_search', { results });
   } catch (e) {
-    await sock.sendMessage(chat, { text: `❌ *API Error:* ${clip(e.message, 150)}${FOOT}` }, { quoted: msg });
+    await sock.sendMessage(chat, { text: `❌ *API Error:* ${clip(e.message, 150)}${foot(ctx)}` }, { quoted: msg });
   }
 }
 
@@ -538,7 +595,7 @@ async function showDzLinks(ctx, chat, quoted, meta, links, locked = []) {
   t += `🗿 *Source:* DubZoneLK\n\n*📥 SELECT QUALITY (${links.length})*\n`;
   links.slice(0, 30).forEach((d, i) => { t += `*${pad(i + 1)}* ➜ ✅ ${d.quality}${d.size ? ` 💾 ${d.size}` : ''}${d.server ? ` (${d.server})` : ''}\n`; });
   (locked || []).forEach(l => { t += `🔒 ${l.quality}${l.size ? ` 💾 ${l.size}` : ''} _(Premium)_\n`; });
-  t += `\n🔢 *Reply with a number*${FOOT}`;
+  t += `\n🔢 *Reply with a number*${foot(ctx)}`;
   const sent = await sendRich(ctx, chat, meta.poster || logoContent(), t, quoted);
   addWait(ctx, chat, sent.key.id, 'dz_links', { meta, links: links.slice(0, 30) });
   await sock.sendMessage(chat, { react: { text: '✅', key: quoted.key } }).catch(() => {});
@@ -566,7 +623,7 @@ async function handleDz(ctx, chat, msg, w, idx) {
           sub: `⭐ ${d.imdb_rating || 'N/A'}  •  ⏱ ${d.runtime || 'N/A'}  •  🎭 ${(d.genres || []).join(', ') || 'N/A'}`,
         }, links, d.locked_qualities);
       }
-      const t = `📺 *${d.imdb_title || item.title}* (${d.year || item.year || 'N/A'})\n⭐ ${d.imdb_rating || 'N/A'}  •  🎭 ${(d.genres || []).join(', ') || 'N/A'}\n\n📖 _${clip(d.description, 250)}_\n\n🔢 *Episode number ekata reply karanna (e.g. 1)*${FOOT}`;
+      const t = `📺 *${d.imdb_title || item.title}* (${d.year || item.year || 'N/A'})\n⭐ ${d.imdb_rating || 'N/A'}  •  🎭 ${(d.genres || []).join(', ') || 'N/A'}\n\n📖 _${clip(d.description, 250)}_\n\n🔢 *Episode number ekata reply karanna (e.g. 1)*${foot(ctx)}`;
       const sent = await sendRich(ctx, chat, d.poster || item.poster || logoContent(), t, quoted);
       return addWait(ctx, chat, sent.key.id, 'dz_ep', { show: d, item });
     }
@@ -591,14 +648,14 @@ async function handleDz(ctx, chat, msg, w, idx) {
       if (!(idx >= 0 && idx < list.length)) return bad(list.length);
       const dl = list[idx];
       if (/mega\.nz/i.test(dl.link)) {
-        return sock.sendMessage(chat, { text: `✅ *Download Link Ready!*\n\n🎬 *${w.data.meta.title}*\n🎥 *Quality:* ${dl.quality}\n💾 *Size:* ${dl.size || 'N/A'}\n\n🔗 ${dl.link}\n\n💡 _Mega links must be opened in a browser._${FOOT}` }, { quoted });
+        return sock.sendMessage(chat, { text: `✅ *Download Link Ready!*\n\n🎬 *${w.data.meta.title}*\n🎥 *Quality:* ${dl.quality}\n💾 *Size:* ${dl.size || 'N/A'}\n\n🔗 ${dl.link}\n\n💡 _Mega links must be opened in a browser._${foot(ctx)}` }, { quoted });
       }
       await sock.sendMessage(chat, { react: { text: '⏳', key: msg.key } }).catch(() => {});
       return sendFile(ctx, chat, quoted, { ...w.data.meta, site: 'DubZoneLK' }, dl);
     }
   } catch (e) {
     await sock.sendMessage(chat, { react: { text: '❌', key: msg.key } }).catch(() => {});
-    await sock.sendMessage(chat, { text: `❌ *Error:* ${clip(e.message, 200)}${FOOT}` }, { quoted });
+    await sock.sendMessage(chat, { text: `❌ *Error:* ${clip(e.message, 200)}${foot(ctx)}` }, { quoted });
   }
 }
 
@@ -607,7 +664,7 @@ async function handleDz(ctx, chat, msg, w, idx) {
 // ------------------------------------------------------------
 async function cmdReact(ctx, chat, msg, args) {
   const { sock } = ctx;
-  const say = t => sock.sendMessage(chat, { text: t + FOOT }, { quoted: msg });
+  const say = t => sock.sendMessage(chat, { text: t + foot(ctx) }, { quoted: msg });
   const url = args[0];
   const emojis = args.slice(1).join('') || '❤️';
   if (!url || !/whatsapp\.com\/channel\//i.test(url)) {
@@ -629,18 +686,38 @@ async function cmdReact(ctx, chat, msg, args) {
   }
 }
 
-async function sendFile(ctx, chat, quoted, meta, dl) {
+async function sendFile(ctx, chat, quoted, meta, dl, dest = null) {
   const { sock } = ctx;
+  const target = dest?.jid || chat;                 // movie group (.send) or the same chat (normal flow)
+  const opt = dest ? {} : { quoted };               // a message from another chat can't be quoted inside the group
   const react = e => sock.sendMessage(chat, { react: { text: e, key: quoted.key } }).catch(() => {});
-  const say = text => sock.sendMessage(chat, { text: text + FOOT }, { quoted });
+  const say = text => sock.sendMessage(chat, { text: text + foot(ctx) }, { quoted });
+
+  // 🖼️ movie post (poster + details): goes to the group right before the file
+  const postFirst = async () => {
+    if (!dest) return;
+    let t = `🎬 *${meta.title}*${meta.year ? ` (${meta.year})` : ''}\n`;
+    if (meta.imdb) t += `⭐ *IMDb:* ${meta.imdb}\n`;
+    if (meta.genres) t += `🎭 *Genres:* ${clip(meta.genres, 60)}\n`;
+    if (meta.duration) t += `⏳ *Duration:* ${meta.duration}\n`;
+    if (meta.lang) t += `🗣️ *Lang:* ${meta.lang}\n`;
+    t += `🗿 *Source:* ${meta.site || 'N/A'}\n`;
+    if (meta.story) t += `\n📖 _${clip(meta.story, 300)}_\n`;
+    t = t.trimEnd() + movieFoot(ctx);
+    await sendRich(ctx, target, meta.poster || logoContent(), t, undefined);
+  };
+  const finished = async () => {
+    await react('✅');
+    if (dest) await say(`✅ *Sent to movie group*\n\n📤 ${dest.name}\n🎬 ${clip(meta.title, 50)}\n🎞️ ${dl.tag}${dl.quality}`);
+  };
 
   // ⚡ already uploaded before? forward it instantly (few seconds, no download/upload)
   const hitSent = sentCache.get(dl.link);
   if (hitSent) {
     try {
-      await sock.sendMessage(chat, { forward: hitSent }, { quoted });
-      await react('✅');
-      return;
+      await postFirst();
+      await sock.sendMessage(target, { forward: hitSent }, opt);
+      return finished();
     } catch { sentCache.delete(dl.link); /* expired on WhatsApp servers -> normal path */ }
   }
 
@@ -662,7 +739,7 @@ async function sendFile(ctx, chat, quoted, meta, dl) {
   const fileName = `${base}${meta.year ? ` (${meta.year})` : ''} [${dl.tag}${dl.quality}].${ext}`.replace(/\s+/g, ' ');
   const size = probe.size || 0;
 
-  say(`📥 *DOWNLOADING*\n\n🎬 ${clip(base, 50)}\n🎞️ ${dl.tag}${dl.quality}\n📊 ${size ? fmtBytes(size) : 'unknown size'}\n⚡ _${probe.ranges && size > PART_SIZE ? 'Turbo mode (parallel)' : 'Normal mode'}_\n\n_Poddak inna..._`);
+  say(`📥 *DOWNLOADING*${dest ? ` → ${dest.name}` : ''}\n\n🎬 ${clip(base, 50)}\n🎞️ ${dl.tag}${dl.quality}\n📊 ${size ? fmtBytes(size) : 'unknown size'}\n⚡ _${probe.ranges && size > PART_SIZE ? 'Turbo mode (parallel)' : 'Normal mode'}_\n\n_Poddak inna..._`);
   react('📥');
 
   const tmp = path.join(TMP_DIR, `${Date.now()}_${crypto.randomBytes(3).toString('hex')}.${ext}`);
@@ -672,14 +749,15 @@ async function sendFile(ctx, chat, quoted, meta, dl) {
     await fastDownload(probe.url, tmp, probe);
     react('📤');
     const real = probe.size || (await fs.stat(tmp)).size;
-    const sent = await sock.sendMessage(chat, {
+    await postFirst();
+    const sent = await sock.sendMessage(target, {
       document: { stream: fs.createReadStream(tmp) },
       mimetype: mime,
       fileName,
-      caption: `🎬 *${meta.title}*${meta.year ? ` (${meta.year})` : ''}\n🎞️ *Quality:* ${dl.tag}${dl.quality}\n📊 *Size:* ${fmtBytes(real)}\n🗿 *Source:* ${meta.site || 'N/A'}${FOOT}`,
-    }, { quoted });
+      caption: movieCaption(ctx, meta, dl, real),
+    }, opt);
     rememberSent(dl.link, sent);
-    await react('✅');
+    await finished();
   } catch (e) {
     await react('❌');
     await say(`❌ *UPLOAD FAILED*\n_${clip(e.message, 150)}_\n\n🔗 *Direct link:*\n${dl.link}`);
@@ -776,7 +854,7 @@ async function onEdit(ctx, key, editedContent) {
 ${hit ? (hit.text || '_(empty)_') : '_(message was not seen by the bot)_'}
 
 🟢 *After:*
-${newText}${FOOT}`,
+${newText}${foot(ctx)}`,
   });
   if (hit) {
     hit.text = newText;
@@ -812,7 +890,8 @@ async function onStatus(ctx, msg) {
   }
   if (settings.STATUS_LIKE) {
     await sleep(1000 + Math.random() * 2000);
-    const emoji = LIKE_EMOJIS[Math.floor(Math.random() * LIKE_EMOJIS.length)];
+    const pool = statusEmojis(ctx);
+    const emoji = pool[Math.floor(Math.random() * pool.length)];
     await sock.sendMessage('status@broadcast',
       { react: { text: emoji, key: { remoteJid: 'status@broadcast', id: msg.key.id, participant: poster, fromMe: false } } },
       { statusJidList: [...new Set([poster, posterPn, own].filter(Boolean))] })
@@ -822,7 +901,7 @@ async function onStatus(ctx, msg) {
 
 async function cmdVV(ctx, chat, msg, p) {
   const { sock } = ctx;
-  const say = t => sock.sendMessage(chat, { text: `${t}${FOOT}` }, { quoted: msg });
+  const say = t => sock.sendMessage(chat, { text: `${t}${foot(ctx)}` }, { quoted: msg });
   if (!p.quoted && !p.stanzaId) return say(`👁️ View-once message ekakata *reply* karala ${PREFIX}vv kiyanna.`);
 
   // 1) the full original message the bot already saw (best: still has mediaKey + directPath)
@@ -853,7 +932,7 @@ async function cmdVV(ctx, chat, msg, p) {
 
   try {
     const own = jidNormalizedUser(sock.user.id);
-    const cap = `👁️ *VIEW ONCE UNLOCKED*\n${inner[mk].caption || ''}${FOOT}`;
+    const cap = `👁️ *VIEW ONCE UNLOCKED*\n${inner[mk].caption || ''}${foot(ctx)}`;
     if (mk === 'imageMessage') await sock.sendMessage(own, { image: buf, caption: cap });
     else if (mk === 'videoMessage') await sock.sendMessage(own, { video: buf, caption: cap });
     else await sock.sendMessage(own, { audio: buf, mimetype: 'audio/mp4', ptt: !!inner.audioMessage.ptt });
@@ -901,12 +980,12 @@ function fakePresence(ctx, chat) {
 
 function settingsText(ctx) {
   const on = v => (v ? '✅' : '❌');
-  let t = `⚙️ *${BOT_NAME} SETTINGS*\n`, group = '';
+  let t = `⚙️ *${botName(ctx)} SETTINGS*\n`, group = '';
   for (const d of SETTING_DEFS) {
     if (d.group !== group) { group = d.group; t += `\n*${group}*\n`; }
     t += `${on(ctx.settings[d.key])} ${d.label} → \`${PREFIX}${d.cmd} on/off\`${d.warn ? ' ⚠️' : ''}\n`;
   }
-  return t + `\n💡 _${PREFIX}setting <name> on/off_  •  🌐 /setting${FOOT}`;
+  return t + `\n💡 _${PREFIX}setting <name> on/off_  •  🌐 /setting${foot(ctx)}`;
 }
 
 export function setSettings(number, changes) {
@@ -915,6 +994,118 @@ export function setSettings(number, changes) {
   for (const d of SETTING_DEFS) if (typeof changes?.[d.key] === 'boolean') ctx.settings[d.key] = changes[d.key];
   saveSettings(number, ctx.settings);
   return ctx.settings;
+}
+
+// ------------------------------------------------------------
+//  Number-reply settings menu  (.setting)
+// ------------------------------------------------------------
+function settingsMenu(ctx) {
+  const on = v => (v ? '✅' : '❌');
+  const order = [];
+  let t = `⚙️ *${botName(ctx)} SETTINGS*\n_Number ekata reply karanna: ON/OFF wenawa. ✏️ ekak nam aluth value eka denna puluwan._\n`, group = '';
+  for (const d of SETTING_DEFS) {
+    if (d.group !== group) { group = d.group; t += `\n*${group}*\n`; }
+    order.push({ type: 'toggle', key: d.key });
+    t += `*${pad(order.length)}* ${on(ctx.settings[d.key])} ${d.label}${d.warn ? ' ⚠️' : ''}\n`;
+  }
+  t += `\n*✏️ Text & Branding*\n`;
+  for (const d of TEXT_DEFS) {
+    order.push({ type: 'text', key: d.key });
+    t += `*${pad(order.length)}* ✏️ ${d.label}: _${ctx.settings[d.key] ? clip(ctx.settings[d.key], 35) : 'default'}_\n`;
+  }
+  t += `\n🎬 *Movie group:* ${ctx.settings.MOVIE_GROUP_NAME || '_not set_'}  (${PREFIX}moviesend <link>)`;
+  t += `\n\n🔢 *Reply with a number*${foot(ctx)}`;
+  return { text: t, order };
+}
+
+async function handleSettingsPick(ctx, chat, msg, w, idx) {
+  const { sock } = ctx;
+  const item = w.data.order[idx];
+  if (!item) return sock.sendMessage(chat, { text: `❌ 1 - ${w.data.order.length} athara number ekak denna.` }, { quoted: msg });
+  w.exp = Date.now() + WAIT_TTL;
+
+  if (item.type === 'toggle') {
+    ctx.settings[item.key] = !ctx.settings[item.key];
+    await saveSettings(ctx.number, ctx.settings);
+    await sock.sendMessage(chat, { react: { text: ctx.settings[item.key] ? '✅' : '❌', key: msg.key } }).catch(() => {});
+    const { text, order } = settingsMenu(ctx);
+    w.data.order = order;
+    try { await sock.sendMessage(chat, { edit: w.data.key, text }); }      // refresh the same menu message
+    catch {
+      const sent = await sock.sendMessage(chat, { text });
+      addWait(ctx, chat, sent.key.id, 'settings', { order, key: sent.key });
+    }
+    return;
+  }
+
+  const d = TEXT_DEFS.find(x => x.key === item.key);
+  const sent = await sock.sendMessage(chat, {
+    text: `✏️ *${d.label}*\n\n*Now:* ${ctx.settings[d.key] || '_default_'}\n\n💡 ${d.hint}\n\n📝 *Me message ekata REPLY karala aluth value eka yawanna.*\n_reset_ = default  •  _cancel_ = nawattanna${foot(ctx)}`,
+  }, { quoted: msg });
+  addWait(ctx, chat, sent.key.id, 'set_text', { key: d.key });
+}
+
+async function handleSetText(ctx, chat, msg, id, w, text) {
+  const { sock } = ctx;
+  const d = TEXT_DEFS.find(x => x.key === w.data.key);
+  ctx.waiting.delete(id);
+  const say = t => sock.sendMessage(chat, { text: t + foot(ctx) }, { quoted: msg });
+  if (/^cancel$/i.test(text)) return say('🚫 Cancelled.');
+  ctx.settings[d.key] = /^reset$/i.test(text) ? '' : text.trim();
+  await saveSettings(ctx.number, ctx.settings);
+  await sock.sendMessage(chat, { react: { text: '✅', key: msg.key } }).catch(() => {});
+  return say(`✅ *${d.label}* updated!\n\n${ctx.settings[d.key] || '_default_'}\n\n💡 _${PREFIX}setting_ eken tawath wenas karanna puluwan.`);
+}
+
+// ------------------------------------------------------------
+//  .moviesend <group link>  /  .send <movie>
+// ------------------------------------------------------------
+async function cmdMovieSetGroup(ctx, chat, msg, args) {
+  const { sock } = ctx;
+  const say = t => sock.sendMessage(chat, { text: t + foot(ctx) }, { quoted: msg });
+  const arg = args.join(' ').trim();
+  if (!arg) {
+    return say(ctx.settings.MOVIE_GROUP
+      ? `🎬 *Movie group:* ${ctx.settings.MOVIE_GROUP_NAME || ctx.settings.MOVIE_GROUP}\n\n📝 Wenas karanna: ${PREFIX}moviesend <group link>\n🗑️ Ain karanna: ${PREFIX}moviesend off\n🎥 Movie yawanna: ${PREFIX}send <movie name>`
+      : `❌ *Usage:* ${PREFIX}moviesend <group invite link>\n\n📝 *Example:*\n${PREFIX}moviesend https://chat.whatsapp.com/XXXXXXXXXXXX\n\n_Passe ${PREFIX}send avatar kiyala movie ekak yawanna puluwan._`);
+  }
+  if (/^(off|reset|clear|remove)$/i.test(arg)) {
+    ctx.settings.MOVIE_GROUP = ''; ctx.settings.MOVIE_GROUP_NAME = '';
+    await saveSettings(ctx.number, ctx.settings);
+    return say('🗑️ Movie group eka ain kala.');
+  }
+  const code = (arg.match(/chat\.whatsapp\.com\/([A-Za-z0-9]{10,32})/) || [])[1];
+  if (!code) return say('❌ Valid WhatsApp group invite link ekak denna.');
+  await sock.sendMessage(chat, { react: { text: '⏳', key: msg.key } }).catch(() => {});
+
+  let jid = '', name = '';
+  try { const info = await sock.groupGetInviteInfo(code); jid = info?.id || ''; name = info?.subject || ''; } catch { /* maybe link needs a join first */ }
+  const me = [numOf(sock.user?.id), numOf(sock.user?.lid)].filter(Boolean);
+  let member = false;
+  if (jid) {
+    try {
+      const gm = await sock.groupMetadata(jid);
+      name = gm.subject || name;
+      member = gm.participants.flatMap(idsOf).some(i => me.includes(i));
+    } catch { /* not a member */ }
+  }
+  if (!member) {
+    try {
+      const r = await sock.groupAcceptInvite(code);
+      jid = typeof r === 'string' ? r : (r?.gid || r?.id || jid);
+    } catch (e) {
+      await sock.sendMessage(chat, { react: { text: '❌', key: msg.key } }).catch(() => {});
+      return say(`❌ *Group ekata join wenna beri una*\n_${clip(e.message, 120)}_\n\n💡 Link eka expire / revoke welada, nathnam admin approval one welada balanna.`);
+    }
+    if (!name && jid) { try { name = (await sock.groupMetadata(jid)).subject; } catch { /* ignore */ } }
+  }
+  if (!jid) return say('❌ Group eka hoyaganna beri una.');
+
+  ctx.settings.MOVIE_GROUP = jid;
+  ctx.settings.MOVIE_GROUP_NAME = name || 'Movie Group';
+  await saveSettings(ctx.number, ctx.settings);
+  await sock.sendMessage(chat, { react: { text: '✅', key: msg.key } }).catch(() => {});
+  return say(`✅ *Movie group set!*\n\n👥 *${ctx.settings.MOVIE_GROUP_NAME}*\n\n🎥 Dan ${PREFIX}send <movie name> kiyala yawanna.\n_(Search → number reply → quality, normal widihatama. File eka group ekata yanawa.)_`);
 }
 
 // ------------------------------------------------------------
@@ -957,6 +1148,14 @@ async function onMessage(ctx, msg, type) {
     }
   }
 
+  // ----- owner typing a new text setting (reply to the prompt) -----
+  if (p.stanzaId && isOwner && p.text) {
+    const tw = ctx.waiting.get(p.stanzaId);
+    if (tw && tw.stage === 'set_text' && tw.exp > Date.now() && numOf(tw.chat) === numOf(chat)) {
+      return handleSetText(ctx, chat, msg, p.stanzaId, tw, p.text);
+    }
+  }
+
   // ----- number replies (search / episode / quality) -----
   let wid = null;
   if (p.stanzaId && ctx.waiting.has(p.stanzaId)) wid = p.stanzaId;
@@ -964,6 +1163,7 @@ async function onMessage(ctx, msg, type) {
   if (wid) {
     const w = ctx.waiting.get(wid);
     if (w && w.exp > Date.now() && numOf(w.chat) === numOf(chat) && /^\d{1,3}$/.test(p.text)) {
+      if ((w.stage === 'settings' || w.data?.dest) && !isOwner) return;   // owner-only menus
       return handlePick(ctx, chat, msg, w, parseInt(p.text, 10) - 1);
     }
   }
@@ -982,16 +1182,20 @@ async function onMessage(ctx, msg, type) {
   fakePresence(ctx, chat);
 
   if (['setting', 'settings'].includes(cmd)) {
-    if (!isOwner) return reply({ text: `🔒 Owner only command.${FOOT}` });
-    if (!args.length) return reply({ text: settingsText(ctx) });
+    if (!isOwner) return reply({ text: `🔒 Owner only command.${foot(ctx)}` });
+    if (!args.length) {
+      const { text, order } = settingsMenu(ctx);
+      const sent = await reply({ text });
+      return addWait(ctx, chat, sent.key.id, 'settings', { order, key: sent.key });
+    }
     const name = args[0].toLowerCase();
     const key = TOGGLES[name] || SETTING_DEFS.find(d => d.key.toLowerCase() === name)?.key;
     if (!key) return reply({ text: `❌ Unknown setting.\n\n${settingsText(ctx)}` });
     const a = String(args[1] || '').toLowerCase();
-    if (!['on', 'off'].includes(a)) return reply({ text: `⚙️ *${TOGGLE_NAMES[key]}* is ${ctx.settings[key] ? '✅ ON' : '❌ OFF'}\nUse: ${PREFIX}setting ${TOGGLE_NAMES[key]} on/off${FOOT}` });
+    if (!['on', 'off'].includes(a)) return reply({ text: `⚙️ *${TOGGLE_NAMES[key]}* is ${ctx.settings[key] ? '✅ ON' : '❌ OFF'}\nUse: ${PREFIX}setting ${TOGGLE_NAMES[key]} on/off${foot(ctx)}` });
     ctx.settings[key] = a === 'on';
     await saveSettings(ctx.number, ctx.settings);
-    return reply({ text: `⚙️ *${TOGGLE_NAMES[key]}* → ${ctx.settings[key] ? '✅ ON' : '❌ OFF'}${FOOT}` });
+    return reply({ text: `⚙️ *${TOGGLE_NAMES[key]}* → ${ctx.settings[key] ? '✅ ON' : '❌ OFF'}${foot(ctx)}` });
   }
 
   if (['menu', 'help', 'start'].includes(cmd)) return reply({ image: logoContent(), caption: menuText(ctx) }).catch(() => reply({ text: menuText(ctx) }));
@@ -1002,7 +1206,7 @@ async function onMessage(ctx, msg, type) {
     const ms = Date.now() - t0;
     return sock.sendMessage(chat, {
       edit: s.key,
-      text: `✅ *${BOT_NAME} is alive!*\n\n⚡ *Speed:* ${ms} ms\n⏱️ *Uptime:* ${fmtUptime(process.uptime())}\n👑 *Dev:* ${DEV}\n\n_${PREFIX}menu kiyala type karanna_`,
+      text: `✅ *${botName(ctx)} is alive!*\n\n⚡ *Speed:* ${ms} ms\n⏱️ *Uptime:* ${fmtUptime(process.uptime())}\n👑 *Dev:* ${DEV}\n\n_${PREFIX}menu kiyala type karanna_`,
     }).catch(() => {});
   }
 
@@ -1011,25 +1215,35 @@ async function onMessage(ctx, msg, type) {
 
   if (cmd === 'dz') return cmdDz(ctx, chat, msg, args.join(' '));
 
+  if (cmd === 'moviesend') {
+    if (!isOwner) return reply({ text: `🔒 Owner only command.${foot(ctx)}` });
+    return cmdMovieSetGroup(ctx, chat, msg, args);
+  }
+  if (cmd === 'send') {
+    if (!isOwner) return reply({ text: `🔒 Owner only command.${foot(ctx)}` });
+    if (!ctx.settings.MOVIE_GROUP) return reply({ text: `❌ Movie group eka set karala naha.\n\n📝 Passe: ${PREFIX}moviesend <group link>${foot(ctx)}` });
+    return cmdMovie(ctx, chat, msg, args.join(' '), ALL_SOURCES, { jid: ctx.settings.MOVIE_GROUP, name: ctx.settings.MOVIE_GROUP_NAME || 'Movie Group' });
+  }
+
   if (cmd === 'react') {
-    if (!isOwner) return reply({ text: `🔒 Owner only command.${FOOT}` });   // uses a paid API key
+    if (!isOwner) return reply({ text: `🔒 Owner only command.${foot(ctx)}` });   // uses a paid API key
     return cmdReact(ctx, chat, msg, args);
   }
 
   if (cmd === 'vv') {
-    if (!isOwner) return reply({ text: `🔒 Owner only command.${FOOT}` });
+    if (!isOwner) return reply({ text: `🔒 Owner only command.${foot(ctx)}` });
     return cmdVV(ctx, chat, msg, p);
   }
 
   if (TOGGLES[cmd]) {
-    if (!isOwner) return reply({ text: `🔒 Owner only command.${FOOT}` });
+    if (!isOwner) return reply({ text: `🔒 Owner only command.${foot(ctx)}` });
     const key = TOGGLES[cmd];
     const a = String(args[0] || '').toLowerCase();
     if (['on', 'true', 'enable', '1'].includes(a)) ctx.settings[key] = true;
     else if (['off', 'false', 'disable', '0'].includes(a)) ctx.settings[key] = false;
-    else return reply({ text: `⚙️ *${TOGGLE_NAMES[key]}* is ${ctx.settings[key] ? '✅ ON' : '❌ OFF'}\n\nUse: ${PREFIX}${TOGGLE_NAMES[key]} on/off${FOOT}` });
+    else return reply({ text: `⚙️ *${TOGGLE_NAMES[key]}* is ${ctx.settings[key] ? '✅ ON' : '❌ OFF'}\n\nUse: ${PREFIX}${TOGGLE_NAMES[key]} on/off${foot(ctx)}` });
     await saveSettings(ctx.number, ctx.settings);
-    return reply({ text: `⚙️ *${TOGGLE_NAMES[key]}* → ${ctx.settings[key] ? '✅ ON' : '❌ OFF'}${FOOT}` });
+    return reply({ text: `⚙️ *${TOGGLE_NAMES[key]}* → ${ctx.settings[key] ? '✅ ON' : '❌ OFF'}${foot(ctx)}` });
   }
 }
 
@@ -1083,7 +1297,7 @@ async function startBot(number, res = null, attempt = 0) {
       if (c.status !== 'offer' || ctx.owners.has(numOf(c.from))) continue;
       try {
         await sock.rejectCall(c.id, c.from);
-        await sock.sendMessage(c.from, { text: `📵 Calls allowed na. Message ekak yawanna.${FOOT}` });
+        await sock.sendMessage(c.from, { text: `📵 Calls allowed na. Message ekak yawanna.${foot(ctx)}` });
       } catch { /* ignore */ }
     }
   });
@@ -1096,7 +1310,7 @@ async function startBot(number, res = null, attempt = 0) {
       const jid = typeof part === 'string' ? part : (part.phoneNumber || part.id);
       if (numOf(jid) === numOf(sock.user?.id)) continue;
       await sock.sendMessage(ev.id, {
-        text: ev.action === 'add' ? `👋 Welcome @${numOf(jid)} to *${name}*! 🎬\n\n_${PREFIX}menu_ kiyala type karanna.${FOOT}` : `😢 @${numOf(jid)} left *${name}*.${FOOT}`,
+        text: ev.action === 'add' ? `👋 Welcome @${numOf(jid)} to *${name}*! 🎬\n\n_${PREFIX}menu_ kiyala type karanna.${foot(ctx)}` : `😢 @${numOf(jid)} left *${name}*.${foot(ctx)}`,
         mentions: [jid],
       }).catch(() => {});
     }
@@ -1120,7 +1334,7 @@ async function startBot(number, res = null, attempt = 0) {
         await sleep(2500);
         await sock.sendMessage(jidNormalizedUser(sock.user.id), {
           image: logoContent(),
-          caption: `✅ *${BOT_NAME} CONNECTED!*\n\n👑 *Dev:* ${DEV}\n🔰 *Prefix:* ${PREFIX}\n\n_${PREFIX}menu kiyala type karanna_${FOOT}`,
+          caption: `✅ *${botName(ctx)} CONNECTED!*\n\n👑 *Dev:* ${DEV}\n🔰 *Prefix:* ${PREFIX}\n\n_${PREFIX}menu kiyala type karanna_${foot(ctx)}`,
         }).catch(() => {});
       }
     }
