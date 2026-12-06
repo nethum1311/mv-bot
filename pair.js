@@ -259,9 +259,9 @@ async function pixeldrainFallback(link) {
 }
 
 // ---------- remote file probe + parallel download ----------
-async function probeUrl(url) {
+async function probeUrl(url, headers = {}) {
   const r = await web.get(url, {
-    headers: { Range: 'bytes=0-0' }, responseType: 'stream', timeout: 20000,
+    headers: { Range: 'bytes=0-0', ...headers }, responseType: 'stream', timeout: 20000,
     maxRedirects: 6, validateStatus: s => s < 400,
   });
   r.data.destroy();
@@ -270,17 +270,17 @@ async function probeUrl(url) {
   const size = ranges ? Number(String(cr).split('/')[1]) : Number(r.headers['content-length']) || 0;
   const type = String(r.headers['content-type'] || '');
   const finalUrl = r.request?.res?.responseUrl || url;
-  return { size, ranges, url: finalUrl, type, html: /text\/html/i.test(type) };
+  return { size, ranges, url: finalUrl, type, html: /text\/html/i.test(type), headers };
 }
 
-async function streamDownload(url, dest) {
-  const r = await web.get(url, { responseType: 'stream', timeout: 0, maxRedirects: 6 });
+async function streamDownload(url, dest, headers = {}) {
+  const r = await web.get(url, { headers, responseType: 'stream', timeout: 0, maxRedirects: 6 });
   await pipeline(r.data, fs.createWriteStream(dest));
 }
 
 async function fastDownload(url, dest, info) {
   const parts = info.ranges && info.size > PART_SIZE ? Math.min(MAX_PARTS, Math.ceil(info.size / PART_SIZE)) : 1;
-  if (parts <= 1) return streamDownload(url, dest);
+  if (parts <= 1) return streamDownload(url, dest, info.headers);
 
   const fh = await fs.promises.open(dest, 'w');
   try {
@@ -292,7 +292,7 @@ async function fastDownload(url, dest, info) {
       for (let attempt = 0; pos <= end && attempt < 4; attempt++) {
         try {
           const r = await web.get(url, {
-            headers: { Range: `bytes=${pos}-${end}` }, responseType: 'stream',
+            headers: { Range: `bytes=${pos}-${end}`, ...(info.headers || {}) }, responseType: 'stream',
             timeout: 0, maxRedirects: 6, validateStatus: s => s === 206,
           });
           for await (const buf of r.data) { await fh.write(buf, 0, buf.length, pos); pos += buf.length; }
@@ -301,6 +301,62 @@ async function fastDownload(url, dest, info) {
       if (pos <= end) throw new Error('part download incomplete');
     }));
   } finally { await fh.close(); }
+}
+
+// ---------- 🔎 link is an HTML page (cinesubz "zt" page etc.) -> find the real mp4/mkv inside it ----------
+const FILE_URL_RE = /https?:\/\/[^\s"'<>\\)]+?\.(?:mp4|mkv|webm|avi|mov)(?:\?[^\s"'<>\\)]*)?/ig;
+const absUrl = (u, base) => { try { return new URL(String(u).replace(/&amp;/g, '&').trim(), base).toString(); } catch { return ''; } };
+const uniqList = a => [...new Set(a.filter(u => /^https?:\/\//i.test(u)))];
+
+async function readPage(url, headers) {
+  const r = await web.get(url, {
+    headers: { Accept: 'text/html,application/xhtml+xml,*/*', ...headers }, responseType: 'stream',
+    timeout: 20000, maxRedirects: 6, validateStatus: s => s < 400,
+  });
+  const type = String(r.headers['content-type'] || '');
+  const finalUrl = r.request?.res?.responseUrl || url;
+  if (!/text|html|json|xml/i.test(type)) { r.data.destroy(); return { file: finalUrl, finalUrl }; }   // it IS the file
+  let html = '';
+  for await (const chunk of r.data) { html += chunk.toString('utf8'); if (html.length > 1.5e6) { r.data.destroy(); break; } }
+  return { html, finalUrl };
+}
+function scanPage(raw, base) {
+  const h = String(raw).replace(/\\\//g, '/').replace(/&amp;/g, '&');
+  const files = [...h.matchAll(FILE_URL_RE)].map(m => m[0]);
+  for (const m of h.matchAll(/(?:src|href|data-(?:src|url|href|link|file))\s*=\s*["']([^"']+\.(?:mp4|mkv|webm)(?:\?[^"']*)?)["']/ig)) files.push(absUrl(m[1], base));
+  const hosts = [...h.matchAll(/https?:\/\/[^\s"'<>\\)]+/ig)].map(m => m[0]).filter(u => /pixeldrain\.com\/(?:u|api\/file)\/|drive\.google\.com|docs\.google\.com/i.test(u));
+  const jumps = [];
+  for (const m of h.matchAll(/<meta[^>]+http-equiv=["']refresh["'][^>]*content=["'][^"']*url=([^"']+)["']/ig)) jumps.push(absUrl(m[1], base));
+  for (const m of h.matchAll(/(?:window\.|document\.)?location(?:\.href)?\s*(?:=|\.replace\(|\.assign\()\s*["']([^"']+)["']/ig)) jumps.push(absUrl(m[1], base));
+  for (const m of h.matchAll(/<a\b[^>]*?href=["']([^"']+)["'][^>]*>([\s\S]{0,160}?)<\/a>/ig)) {
+    const label = m[2].replace(/<[^>]+>/g, ' ');
+    if (/download|get\s*link|click here|continue|generate|fast/i.test(label) || /download|\/dl\/|\/file\//i.test(m[1])) jumps.push(absUrl(m[1], base));
+  }
+  return { files: uniqList(files), hosts: uniqList(hosts), jumps: uniqList(jumps).filter(u => u !== base) };
+}
+// follows the page (max 3 hops) and returns a probe of the first real downloadable file, or null
+async function pageToFile(startUrl) {
+  const queue = [{ url: startUrl, depth: 0 }], seen = new Set();
+  while (queue.length && seen.size < 8) {
+    const { url, depth } = queue.shift();
+    if (seen.has(url)) continue;
+    seen.add(url);
+    let page;
+    try { page = await readPage(url, { Referer: `${new URL(url).origin}/` }); }
+    catch (e) { console.log('pageToFile fetch failed:', url, e?.message); continue; }
+    const ref = { Referer: page.finalUrl };
+    if (page.file) {
+      try { const p = await probeUrl(page.file, ref); if (!p.html) return p; } catch { /* next */ }
+      continue;
+    }
+    const sc = scanPage(page.html, page.finalUrl);
+    for (const f of [...sc.files, ...sc.hosts.map(fixUrl)]) {
+      try { const p = await probeUrl(f, ref); if (p && !p.html) return p; } catch { /* next candidate */ }
+    }
+    if (depth < 3) sc.jumps.forEach(j => queue.push({ url: j, depth: depth + 1 }));
+    if (!sc.files.length && !sc.jumps.length) console.log('pageToFile: nothing usable on', page.finalUrl, '|', clip(page.html, 200));
+  }
+  return null;
 }
 
 // ------------------------------------------------------------
@@ -313,6 +369,7 @@ const SETTING_DEFS = [
   { key: 'ANTI_EDIT', cmd: 'antiedit', group: 'Protection', label: 'Anti Edit', desc: 'Shows the original text of edited messages', def: true },
   { key: 'ANTI_CALL', cmd: 'anticall', group: 'Protection', label: 'Anti Call', desc: 'Auto-reject incoming calls', def: false },
   { key: 'ANTI_LINK', cmd: 'antilink', group: 'Protection', label: 'Anti Link (groups)', desc: 'Delete links from non-admins (bot must be group admin)', def: false },
+  { key: 'AUTO_VV', cmd: 'autovv', group: 'Protection', label: 'Auto View-Once (vv)', desc: 'Every view-once photo / video / voice is sent to your own number automatically', def: true },
   { key: 'STATUS_VIEW', cmd: 'autoview', group: 'Status', label: 'Auto Status View', desc: 'Automatically view contacts\' statuses', def: true },
   { key: 'STATUS_LIKE', cmd: 'autolike', group: 'Status', label: 'Auto Status Like', desc: 'React to statuses with a random emoji', def: true },
   { key: 'WELCOME', cmd: 'welcome', group: 'Groups', label: 'Welcome / Goodbye', desc: 'Greet members who join or leave a group', def: false },
@@ -326,6 +383,7 @@ const SETTING_DEFS = [
   { key: 'DL_CZ', cmd: 'czdl', group: 'Downloaders', label: 'CineSubz (.cz)', desc: 'Search & download CineSubz movies / TV shows', def: true },
   { key: 'DL_DM', cmd: 'dmdl', group: 'Downloaders', label: 'DinkaMovies (.dm)', desc: 'Search & download DinkaMovies movies / series', def: true },
   { key: 'DL_APK', cmd: 'apkdl', group: 'Downloaders', label: 'APK (.apk)', desc: 'Search & download APKMody apps', def: true },
+  { key: 'DL_BOOK', cmd: 'bookdl', group: 'Downloaders', label: 'Books (.book)', desc: 'Search & download romantic books (PDF / EPUB)', def: true },
   ...Object.entries(SOURCES).map(([id, x]) => ({ key: `SRC_${id}`, cmd: `src_${id}`, group: 'Movie sources', label: x.label, desc: `Search & download from ${x.label}`, def: true })),
 ];
 const LIKE_EMOJIS = ['❤️', '🔥', '😍', '👍', '😂', '💕', '🎉', '✨'];
@@ -481,12 +539,14 @@ ${srcLines}
 ╭━━〔 📥 *DOWNLOADERS* 〕
 ┃ ${P}yt <name / youtube url>
 ┃ ${P}apk <app name>
+┃ ${P}book <genre>  _(romantic books · PDF/EPUB)_
 ┃ ${P}mb <movie name>  _(MovieBox trailer)_
 ╰━━━━━━━━━━━━━━━
 
 ╭━━〔 🧰 *TOOLS* 〕
 ┃ ${P}menu  ${P}alive  ${P}ping
 ┃ ${P}vv  _(reply to view-once · owner)_
+┃ ${P}pair <number>  _(get a pairing code)_
 ┃ ${P}react <channel url> <emojis>  _(owner)_
 ╰━━━━━━━━━━━━━━━
 
@@ -514,13 +574,13 @@ const MENU_CATS = [
     mCmd('sendmovie <link> <name>', 'DubZoneLK → CineSubz full movie, else MovieBox trailer'),
   ]) },
   { icon: '📥', name: 'Downloaders', sub: 'youtube · apk · trailers', build: ctx => mBox('📥 *DOWNLOADERS*', [
-    mCmd('yt <name / link>', 'YouTube video or audio, any quality'), mCmd('apk <app name>', 'APKMody apps & games'), mCmd('mb <movie name>', 'MovieBox trailer'),
+    mCmd('yt <name / link>', 'YouTube video or audio, any quality'), mCmd('apk <app name>', 'APKMody apps & games'), mCmd('mb <movie name>', 'MovieBox trailer'), mCmd('book <genre>', 'Romantic books (PDF / EPUB)'),
     '', ...mState(ctx, ['Downloaders']),
   ]) },
   { icon: '🛡️', name: 'Protection', sub: 'anti delete · edit · call · link', build: ctx => mBox('🛡️ *PROTECTION*', [...mState(ctx, ['Protection', 'Groups']), '', mCmd('vv', 'Reply to a view-once message (owner)')]) },
   { icon: '📡', name: 'Status & Chat', sub: 'auto view · like · react', build: ctx => mBox('📡 *STATUS & CHAT*', [...mState(ctx, ['Status', 'Chat']), '', `💡 _Status emojis: ${PREFIX}setting → Text & Branding_`]) },
   { icon: '🧰', name: 'Tools', sub: 'alive · ping · react · panel', build: ctx => mBox('🧰 *TOOLS*', [
-    mCmd('menu', 'This menu'), mCmd('alive  /  ping', 'Speed + uptime'), mCmd('react <channel url> <emojis>', 'Channel reactions (owner)'), mCmd('panel', 'Get a web panel login key (owner)'),
+    mCmd('menu', 'This menu'), mCmd('pair <number>', 'Get a pairing code (link another number)'), mCmd('alive  /  ping', 'Speed + uptime'), mCmd('react <channel url> <emojis>', 'Channel reactions (owner)'), mCmd('panel', 'Get a web panel login key (owner)'),
   ]) },
   { icon: '⚙️', name: 'Settings', sub: 'number menu · web panel', build: ctx => mBox('⚙️ *SETTINGS (owner)*', [
     mCmd('setting', 'Number-reply menu: switches + bot name, footers, caption'), '', ...mState(ctx, ['Mode']), '',
@@ -637,6 +697,7 @@ async function handlePick(ctx, chat, msg, w, idx) {
   if (w.stage.startsWith('apk_')) return handleApk(ctx, chat, msg, w, idx);
   if (w.stage.startsWith('dm_')) return handleDm(ctx, chat, msg, w, idx);
   if (w.stage.startsWith('cz_')) return handleCz(ctx, chat, msg, w, idx);
+  if (w.stage.startsWith('bk_')) return handleBook(ctx, chat, msg, w, idx);
   const list = w.stage === 'search' ? w.data.results : w.stage === 'episodes' ? w.data.episodes : w.data.links;
   if (!(idx >= 0 && idx < list.length)) {
     return sock.sendMessage(chat, { text: `❌ 1 - ${list.length} athara number ekak denna.` }, { quoted });
@@ -898,6 +959,15 @@ async function sendFile(ctx, chat, quoted, meta, dl, dest = null) {
     const alt = await pixeldrainFallback(dl.link);
     if (alt) { try { const p2 = await probeUrl(alt); if (p2 && !p2.html) probe = p2; } catch { /* still failing */ } }
   }
+  if (!probe || probe.html) {                                      // some hosts want a Referer
+    try { const p = await probeUrl(dl.link, { Referer: `${new URL(dl.link).origin}/` }); if (p && !p.html) probe = p; } catch { /* next */ }
+  }
+  if (!probe || probe.html) {                                      // 🔎 link is a page (cinesubz zt page...) -> open it, find the mp4, download that
+    for (const u of [...new Set([dl.link, dl.raw].filter(Boolean))]) {
+      const found = await pageToFile(u).catch(e => { console.log('pageToFile error:', e?.message); return null; });
+      if (found) { probe = found; break; }
+    }
+  }
   if (!probe || probe.html) {
     await react('⚠️');
     return say(`⚠️ *Direct file ekak hamu unee naha*\n\n_Me link eka browser ekakin download karanna:_\n🔗 ${dl.link}`);
@@ -1074,6 +1144,7 @@ async function onStatus(ctx, msg) {
   // the same status can arrive twice
   if (ctx.statusSeen.has(id)) return;
   ctx.statusSeen.add(id);
+  console.log(`[${ctx.number}] 📥 status received (${numOf(posterAlt || poster)})`);
   if (ctx.statusSeen.size > 1000) ctx.statusSeen.delete(ctx.statusSeen.values().next().value);
 
   const ts = Number(msg.messageTimestamp?.low ?? msg.messageTimestamp ?? 0);
@@ -1094,14 +1165,17 @@ async function processStatus(ctx, { id, poster, posterAlt, fresh }) {
   // 👁️ VIEW
   if (ctx.settings.STATUS_VIEW) {
     await sleep(800 + Math.random() * 1500);
-    const keys = [baseKey];
-    if (posterAlt && posterAlt !== poster) keys.push({ ...baseKey, participant: posterAlt });
     let viewed = false, err = '';
-    for (const k of keys) {
-      try { await sock.readMessages([k]); viewed = true; break; } catch (e) { err = e?.message || String(e); }
+    // 1) explicit "read" receipt. sock.readMessages() silently sends "read-self" (the poster never sees the view)
+    //    when the bot number's WhatsApp "read receipts" privacy is off - this always sends a real "read".
+    for (const who2 of [...new Set([poster, posterAlt].filter(Boolean))]) {
+      try { await sock.sendReceipt('status@broadcast', who2, [id], 'read'); viewed = true; break; } catch (e) { err = e?.message || String(e); }
     }
-    if (!viewed) {          // last resort: send the "read" receipt by hand
-      try { await sock.sendReceipt('status@broadcast', poster, [id], 'read'); viewed = true; } catch (e) { err = e?.message || err; }
+    // 2) fallback: the normal path
+    if (!viewed) {
+      for (const k of [baseKey, ...(posterAlt && posterAlt !== poster ? [{ ...baseKey, participant: posterAlt }] : [])]) {
+        try { await sock.readMessages([k]); viewed = true; break; } catch (e) { err = e?.message || String(e); }
+      }
     }
     console.log(`[${ctx.number}] ${viewed ? '👁️ status viewed' : '⚠️ status view FAILED'} (${who})${viewed ? '' : ` - ${err}`}`);
   }
@@ -1115,7 +1189,8 @@ async function processStatus(ctx, { id, poster, posterAlt, fresh }) {
     const ownLid = sock.user?.lid ? jidNormalizedUser(sock.user.lid) : '';
     const uniq = a => [...new Set(a.filter(Boolean))];
     // phone-number jids first (what the server wants), then the raw ones, then everything
-    const lists = [uniq([posterAlt, own]), uniq([poster, own]), uniq([poster, posterAlt, own, ownLid])]
+    // the poster MUST be inside statusJidList, otherwise the send "succeeds" but nobody receives the like
+    const lists = [uniq([posterAlt || poster, own]), uniq([poster, own]), uniq([poster, posterAlt, own, ownLid])]
       .filter((l, i, all) => all.findIndex(x => x.join() === l.join()) === i);
     let liked = false, err = '';
     for (const statusJidList of lists) {
@@ -1124,6 +1199,47 @@ async function processStatus(ctx, { id, poster, posterAlt, fresh }) {
     }
     console.log(`[${ctx.number}] ${liked ? `${emoji} status liked` : '⚠️ status like FAILED'} (${who})${liked ? '' : ` - ${err}`}`);
   }
+}
+
+// 👁️ every incoming view-once photo / video / voice note is copied to the bot's own number
+const VV_KEYS = ['imageMessage', 'videoMessage', 'audioMessage'];
+function isViewOnce(message) {
+  let m = message || {};
+  for (let i = 0; i < 6; i++) {
+    if (m.viewOnceMessage || m.viewOnceMessageV2 || m.viewOnceMessageV2Extension) return true;
+    const inner = m.ephemeralMessage?.message || m.documentWithCaptionMessage?.message || m.editedMessage?.message;
+    if (!inner) break;
+    m = inner;
+  }
+  return VV_KEYS.some(k => m[k]?.viewOnce);
+}
+async function autoVV(ctx, msg) {
+  const { sock } = ctx;
+  const id = msg.key.id;
+  if (!id || ctx.vvSeen.has(id)) return;
+  ctx.vvSeen.add(id);
+  if (ctx.vvSeen.size > 500) ctx.vvSeen.delete(ctx.vvSeen.values().next().value);
+
+  const inner = unwrap(msg.message);
+  const mk = VV_KEYS.find(k => inner[k]);
+  if (!mk) return;
+  const chat = msg.key.remoteJid;
+  const own = jidNormalizedUser(sock.user.id);
+  const buf = await downloadMediaMessage({ key: msg.key, message: inner }, 'buffer', {}, { logger, reuploadRequest: sock.updateMediaMessage });
+  if (!buf?.length) throw new Error('empty media');
+
+  let chatName = 'Private chat';
+  if (chat.endsWith('@g.us')) { try { chatName = (await groupMeta(ctx, chat)).subject; } catch { chatName = 'Group'; } }
+  const head = `╭━━〔 👁️ *VIEW ONCE SAVED* 〕━━╮
+┃ 👤 *From :* wa.me/${whoIs(msg.key, chat)}${msg.pushName ? ` (${msg.pushName})` : ''}
+┃ 💬 *Chat :* ${chatName}
+┃ 🕒 *Time :* ${colomboTime()}
+╰━━━━━━━━━━━━━━━━━╯`;
+  const cap = `${head}${inner[mk].caption ? `\n\n${inner[mk].caption}` : ''}${foot(ctx)}`;
+  if (mk === 'imageMessage') await sock.sendMessage(own, { image: buf, caption: cap });
+  else if (mk === 'videoMessage') await sock.sendMessage(own, { video: buf, caption: cap });
+  else { await sock.sendMessage(own, { audio: buf, mimetype: 'audio/mp4', ptt: !!inner.audioMessage.ptt }); await sock.sendMessage(own, { text: head + foot(ctx) }); }
+  console.log(`[${ctx.number}] 👁️ view-once saved (${whoIs(msg.key, chat)})`);
 }
 
 async function cmdVV(ctx, chat, msg, p) {
@@ -1618,9 +1734,11 @@ const czLinks = arr => (Array.isArray(arr) ? arr : [])
 
 async function czResolve(dl) {
   if (!dl.needResolve) return dl;
-  const r = (await lkGet('cinesubz/dl', { url: dl.raw })).data;
-  if (!r?.direct_url) throw new Error('Direct link resolve karanna beri una.');
-  return { ...dl, link: r.direct_url, size: dl.size || r.size || '', needResolve: false };
+  try {
+    const r = (await lkGet('cinesubz/dl', { url: dl.raw })).data;
+    if (r?.direct_url) return { ...dl, link: r.direct_url, size: dl.size || r.size || '', needResolve: false };
+  } catch (e) { console.log('cz resolve failed:', e?.message); }
+  return { ...dl, link: dl.raw, needResolve: false };     // no direct_url -> sendFile opens the page itself and finds the mp4
 }
 
 // movie details + links. laksidu's movie endpoint sometimes 404s -> fall back to the older CineSubz source (same site)
@@ -1900,6 +2018,128 @@ async function handleApk(ctx, chat, msg, w, idx) {
 }
 
 // ------------------------------------------------------------
+//  .pair <number>  - pairing code from inside WhatsApp (same flow as the web page)
+// ------------------------------------------------------------
+const pairHits = new Map();
+async function requestPairCode(number) {
+  const cur = sessions.get(number);
+  if (cur?.open) throw new Error('This number is already connected to the bot.');
+  if (cur) { try { cur.sock.ev.removeAllListeners(); cur.sock.end?.(undefined); } catch { /* ignore */ } sessions.delete(number); }
+  let registered = false;
+  try { registered = !!(await fs.readJson(path.join(sessionDir(number), 'creds.json'))).registered; } catch { /* no session yet */ }
+  if (registered) throw new Error('This number is already paired - the bot is reconnecting. Wait a minute.');
+  await fs.remove(sessionDir(number)).catch(() => {});             // stale never-registered session -> start clean
+  return new Promise((resolve, reject) => {
+    const fake = {                                                    // startBot() answers through an express-like res
+      headersSent: false,
+      json(o) { fake.headersSent = true; if (o?.code) resolve(o.code); else reject(new Error(o?.error || 'failed')); },
+      status() { return { json: o => { fake.headersSent = true; reject(new Error(o?.error || 'Could not create a pairing code.')); } }; },
+    };
+    setTimeout(() => reject(new Error('Timeout - try again.')), 45000).unref?.();
+    startBot(number, fake).catch(reject);
+  });
+}
+
+async function cmdPair(ctx, chat, msg, args, isOwner, sender) {
+  const { sock } = ctx;
+  const say = t => sock.sendMessage(chat, { text: t + foot(ctx) }, { quoted: msg });
+  const number = String(args.join('')).replace(/\D/g, '');
+  if (!args.length) return say(`❌ *Usage:* ${PREFIX}pair <number>\n\n📝 *Example:*\n${PREFIX}pair 94771234567\n\n_Country code ekka, + nathuwa._`);
+  if (number.length < 9 || number.length > 15) return say('❌ Valid WhatsApp number ekak denna (country code ekka). Eg: 94771234567');
+  if (!isOwner) {                                                     // anti-abuse: 3 codes / 10 min per sender
+    const now = Date.now(), who = numOf(sender);
+    const arr = (pairHits.get(who) || []).filter(t => now - t < 10 * 60 * 1000);
+    if (arr.length >= 3) return say('⏳ Godak request. Minutes kihipayak inna.');
+    arr.push(now); pairHits.set(who, arr);
+    if (pairHits.size > 2000) pairHits.clear();
+  }
+  await sock.sendMessage(chat, { react: { text: '⏳', key: msg.key } }).catch(() => {});
+  try {
+    const raw = await requestPairCode(number);
+    const code = String(raw).replace(/[^A-Za-z0-9]/g, '').match(/.{1,4}/g)?.join('-') || raw;
+    await sock.sendMessage(chat, { react: { text: '✅', key: msg.key } }).catch(() => {});
+    await sock.sendMessage(chat, { text: `🔗 *PAIRING CODE*\n\n📱 *Number:* ${number}\n\n*1.* WhatsApp → ⋮ / Settings → *Linked Devices*\n*2.* *Link a device* → *Link with phone number instead*\n*3.* Pass me message eke code eka danna 👇\n\n⏳ _Poddak ikmanata expire wenawa._${foot(ctx)}` }, { quoted: msg });
+    await sock.sendMessage(chat, { text: code });
+  } catch (e) {
+    await sock.sendMessage(chat, { react: { text: '❌', key: msg.key } }).catch(() => {});
+    await say(`❌ ${clip(e.message, 160)}`);
+  }
+}
+
+// ------------------------------------------------------------
+//  .book <genre>  (search -> pick -> PDF / EPUB / read online)
+// ------------------------------------------------------------
+const BOOK_API = (process.env.BOOK_API_BASE || 'https://supunofc.site/api/book/romantic-book').replace(/\/+$/, '');
+const BOOK_KEY = process.env.BOOK_API_KEY || SUPUN_KEY;          // key lives in .env (BOOK_API_KEY, or the same SUPUN_API_KEY)
+
+async function cmdBook(ctx, chat, msg, genre) {
+  const { sock } = ctx;
+  const say = t => sock.sendMessage(chat, { text: t + foot(ctx) }, { quoted: msg });
+  if (!genre) return say(`❌ *Usage:* ${PREFIX}book <genre>\n\n📝 *Example:*\n${PREFIX}book young-adult-romance\n${PREFIX}book romance`);
+  if (!BOOK_KEY) return say('❌ BOOK_API_KEY (or SUPUN_API_KEY) .env eke set karala ne.');
+  await sock.sendMessage(chat, { react: { text: '🔍', key: msg.key } }).catch(() => {});
+  try {
+    const { data: res } = await cached(`bk:${genre.toLowerCase()}`, 10 * 60 * 1000, () => web.get(`${BOOK_API}/search`, { params: { genre, api_key: BOOK_KEY }, timeout: 20000 }));
+    if (!res?.success || !Array.isArray(res.result) || !res.result.length) return say(`❌ *No books found for:* ${genre}`);
+    const seen = new Set(), unique = [];
+    for (const b of res.result) if (b?.title && !seen.has(b.title)) { seen.add(b.title); unique.push(b); }   // same title twice -> keep one
+    const books = unique.slice(0, 10);
+    let t = `📚 *BOOK SEARCH*\n📋 *Genre:* « ${clip(genre, 40)} »\n📊 *Found:* ${unique.length} books (first ${books.length})\n\n`;
+    books.forEach((b, i) => { t += `*${pad(i + 1)}* ➜ ${clip(b.title, 50)}\n      ✍️ ${!b.author || b.author === 'Unknown' ? 'Not specified' : clip(b.author, 40)}\n`; });
+    t += `\n🔢 *Reply with a number*${foot(ctx)}`;
+    const sent = await sendRich(ctx, chat, books[0].coverUrl || logoContent(), t, msg);
+    addWait(ctx, chat, sent.key.id, 'bk_search', { books });
+  } catch (e) {
+    await sock.sendMessage(chat, { react: { text: '❌', key: msg.key } }).catch(() => {});
+    await say(`❌ *API Error:* ${clip(e.message, 150)}`);
+  }
+}
+
+async function handleBook(ctx, chat, msg, w, idx) {
+  const { sock } = ctx;
+  const quoted = msg;
+  const bad = n => sock.sendMessage(chat, { text: `❌ 1 - ${n} athara number ekak denna.` }, { quoted });
+  try {
+    if (w.stage === 'bk_search') {
+      const list = w.data.books;
+      if (!(idx >= 0 && idx < list.length)) return bad(list.length);
+      await sock.sendMessage(chat, { react: { text: '⏳', key: msg.key } }).catch(() => {});
+      const book = list[idx];
+      const author = !book.author || book.author === 'Unknown' ? '' : book.author;
+      const { data: res } = await web.get(`${BOOK_API}/dl`, { params: { title: book.title, author, api_key: BOOK_KEY }, timeout: 25000 });
+      const dl = res?.result;
+      if (!res?.success || !dl) throw new Error('Download links hamu unee naha.');
+      const formats = [];
+      if (dl.pdfUrl) formats.push({ kind: 'pdf', label: '📄 Download PDF', url: dl.pdfUrl });
+      if (dl.epubUrl) formats.push({ kind: 'epub', label: '📘 Download EPUB', url: dl.epubUrl });
+      if (dl.readOnlineUrl) formats.push({ kind: 'read', label: '🌐 Read Online', url: dl.readOnlineUrl });
+      if (!formats.length) throw new Error('Me book ekata formats naha.');
+      let t = `📚 *${book.title}*\n✍️ *Author:* ${author || 'Not specified'}\n\n*📥 AVAILABLE FORMATS*\n`;
+      formats.forEach((f, i) => { t += `*${pad(i + 1)}* ➜ ${f.label}\n`; });
+      t += `\n🔢 *Reply with a number*${foot(ctx)}`;
+      const sent = await sendRich(ctx, chat, book.coverUrl || logoContent(), t, quoted);
+      return addWait(ctx, chat, sent.key.id, 'bk_dl', { book, formats });
+    }
+    if (w.stage === 'bk_dl') {
+      const { book, formats } = w.data;
+      if (!(idx >= 0 && idx < formats.length)) return bad(formats.length);
+      const f = formats[idx];
+      if (f.kind === 'read') return sock.sendMessage(chat, { text: `🌐 *Read Online*\n\n📚 ${book.title}\n🔗 ${f.url}${foot(ctx)}` }, { quoted });
+      await sock.sendMessage(chat, { react: { text: '⏳', key: msg.key } }).catch(() => {});
+      const ext = f.kind === 'epub' ? 'epub' : 'pdf';
+      const mime = ext === 'epub' ? 'application/epub+zip' : 'application/pdf';
+      return sendFile(ctx, chat, quoted, {
+        title: book.title, site: 'Books',
+        file: { ext, mime, name: `${safeName(book.title)}.${ext}`, caption: () => `📚 *${book.title}*\n✍️ ${book.author && book.author !== 'Unknown' ? book.author : 'Not specified'}` },
+      }, { link: f.url, quality: ext.toUpperCase(), tag: '' });
+    }
+  } catch (e) {
+    await sock.sendMessage(chat, { react: { text: '❌', key: msg.key } }).catch(() => {});
+    await sock.sendMessage(chat, { text: `❌ *Error:* ${clip(e.message, 200)}${foot(ctx)}` }, { quoted });
+  }
+}
+
+// ------------------------------------------------------------
 //  Message router
 // ------------------------------------------------------------
 async function onMessage(ctx, msg, type) {
@@ -1923,6 +2163,9 @@ async function onMessage(ctx, msg, type) {
   const age = ts ? Date.now() / 1000 - ts : 0;
   if (age > 120) return;                                          // ignore offline backlog
   if (type !== 'notify' && !(msg.key.fromMe && age < 30)) return; // own-device commands only
+
+  // 👁️ auto view-once -> bot's own number (not awaited: the download must not block other messages)
+  if (!msg.key.fromMe && ctx.settings.AUTO_VV && isViewOnce(msg.message)) autoVV(ctx, msg).catch(e => console.log(`[${ctx.number}] auto vv failed:`, e?.message));
 
   const p = parseMsg(msg);
   const sender = msg.key.participantAlt || msg.key.participant || msg.key.remoteJidAlt || chat;
@@ -2055,6 +2298,12 @@ async function onMessage(ctx, msg, type) {
     return cmdReact(ctx, chat, msg, args);
   }
 
+  if (cmd === 'pair') return cmdPair(ctx, chat, msg, args, isOwner, sender);
+  if (cmd === 'book') {
+    if (ctx.settings.DL_BOOK === false) return reply({ text: `🚫 .book owner disable karala thiyenne.${foot(ctx)}` });
+    return cmdBook(ctx, chat, msg, args.join(' '));
+  }
+
   if (cmd === 'vv') {
     if (!isOwner) return reply({ text: `🔒 Owner only command.${foot(ctx)}` });
     return cmdVV(ctx, chat, msg, p);
@@ -2090,7 +2339,7 @@ async function startBot(number, res = null, attempt = 0) {
     number, sock: null, open: false, attempt,
     settings: old?.settings || await loadSettings(number),
     owners: new Set([number, ...OWNER_ENV]),
-    msgs: new Map(), editSeen: new Map(), statusSeen: new Set(), waiting: new Map(), lastWait: new Map(), cd: new Map(), gm: new Map(), lastReact: new Map(),
+    msgs: new Map(), editSeen: new Map(), statusSeen: new Set(), waiting: new Map(), lastWait: new Map(), cd: new Map(), gm: new Map(), lastReact: new Map(), vvSeen: new Set(),
   };
   sessions.set(number, ctx);
 
