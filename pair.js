@@ -51,10 +51,20 @@ const DZ_KEY = process.env.DZ_API_KEY || '';
 const WA_REACT_API = process.env.REACT_API_BASE || 'https://supunofc.site/api/paid/wa-react';
 const REACT_KEY = process.env.REACT_API_KEY || '';
 
+// PixelDrain fallback downloader (api.laksidu.site /pixeldrain/download?url=...) - key = PIXELDRAIN_API_KEY, else the DZ key
+const PD_API = (process.env.PIXELDRAIN_API_BASE || 'https://api.laksidu.site/pixeldrain').replace(/\/+$/, '');
+const PD_KEY = process.env.PIXELDRAIN_API_KEY || DZ_KEY;
+const PD_RE = /pixeldrain\.com\/(?:api\/file|u)\/([\w-]+)/i;
+const PUBLIC_URL = (process.env.PUBLIC_URL || '').replace(/\/+$/, '');
+
+// MovieBox (.mb / .sendmovie fallback) - base + key live in .env (MOVIEBOX_API_BASE / MOVIEBOX_API_KEY)
+const MB_API = (process.env.MOVIEBOX_API_BASE || 'https://supunofc.site/api/movie/moviebox').replace(/\/+$/, '');
+const MB_KEY = process.env.MOVIEBOX_API_KEY || '';
+
 // YouTube (.yt) + APKMody (.apk) - supunofc API. Key lives in .env (SUPUN_API_KEY), never in code.
 const SUPUN_API = (process.env.SUPUN_API_BASE || 'https://supunofc.site/api').replace(/\/+$/, '');
 const SUPUN_KEY = process.env.SUPUN_API_KEY || '';
-// ⚠️ APK search/info paths were NOT in the shared snippet - these two defaults are a guess, override in .env if needed
+// APK search path + shape verified from your snippet (query + page -> result.items). The info path below is still a guess - override in .env if needed
 const APK_SEARCH_PATH = process.env.APK_SEARCH_PATH || 'search/apkmody/search';
 const APK_INFO_PATH = process.env.APK_INFO_PATH || 'download/apkmody/dl';
 
@@ -225,6 +235,28 @@ function normalizeLinks(arr) {
     .filter(d => d.link.startsWith('http') && !/t\.me|telegram\./i.test(d.link));
 }
 
+// first usable download URL inside an API's JSON (skips the api's own homepage + pixeldrain "page" links)
+function deepUrl(o) {
+  const found = [];
+  (function walk(v, k) {
+    if (typeof v === 'string') {
+      if (/^https?:\/\//i.test(v) && !/^https?:\/\/api\.laksidu\.site\/?$/i.test(v) && !/pixeldrain\.com\/u\//i.test(v)) found.push({ k: String(k || ''), v });
+    } else if (v && typeof v === 'object') for (const [kk, vv] of Object.entries(v)) walk(vv, kk);
+  })(o, '');
+  return (found.find(f => /(download|direct|file|dl|stream)/i.test(f.k)) || found[0])?.v || '';
+}
+// 🛟 PixelDrain blocked / rate-limited -> ask the laksidu pixeldrain API for another download URL
+async function pixeldrainFallback(link) {
+  const id = (String(link).match(PD_RE) || [])[1];
+  if (!id || !PD_KEY) return '';
+  try {
+    const r = await web.get(`${PD_API}/download`, { params: { url: `https://pixeldrain.com/u/${id}`, api_key: PD_KEY }, timeout: 20000 });
+    if (r.data?.status === false || r.data?.success === false) return '';
+    const u = fixUrl(deepUrl(r.data));
+    return u.startsWith('http') && u !== link ? u : '';
+  } catch (e) { console.log('pixeldrain fallback failed:', e?.message); return ''; }
+}
+
 // ---------- remote file probe + parallel download ----------
 async function probeUrl(url) {
   const r = await web.get(url, {
@@ -289,6 +321,7 @@ const SETTING_DEFS = [
   { key: 'AUTO_RECORDING', cmd: 'autorecording', group: 'Chat', label: 'Fake Recording', desc: 'Show "recording…" while a command runs', def: false, warn: 'Makes the number look online' },
   { key: 'PRIVATE_MODE', cmd: 'privatemode', group: 'Mode', label: 'Private Mode', desc: 'Only the owner can use the bot', def: false },
   { key: 'DL_YT', cmd: 'ytdl', group: 'Downloaders', label: 'YouTube (.yt)', desc: 'Search & download YouTube video / audio', def: true },
+  { key: 'DL_MB', cmd: 'mbdl', group: 'Downloaders', label: 'MovieBox (.mb)', desc: 'Search MovieBox and get the trailer', def: true },
   { key: 'DL_APK', cmd: 'apkdl', group: 'Downloaders', label: 'APK (.apk)', desc: 'Search & download APKMody apps', def: true },
   ...Object.entries(SOURCES).map(([id, x]) => ({ key: `SRC_${id}`, cmd: `src_${id}`, group: 'Movie sources', label: x.label, desc: `Search & download from ${x.label}`, def: true })),
 ];
@@ -381,11 +414,13 @@ ${srcLines}
 ┃ ${P}dz <name>  _(DubZoneLK)_
 ┃ ${P}moviesend <group link>  _(owner · movie group set)_
 ┃ ${P}send <name>  _(owner · movie group ekata)_
+┃ ${P}sendmovie <group link> <name>  _(owner · DZ → trailer)_
 ╰━━━━━━━━━━━━━━━
 
 ╭━━〔 📥 *DOWNLOADERS* 〕
 ┃ ${P}yt <name / youtube url>
 ┃ ${P}apk <app name>
+┃ ${P}mb <movie name>  _(MovieBox trailer)_
 ╰━━━━━━━━━━━━━━━
 
 ╭━━〔 🧰 *TOOLS* 〕
@@ -403,6 +438,60 @@ ${SETTING_DEFS.filter(d => !d.key.startsWith('SRC_')).map(d => `┃ ${P}${d.cmd}
 💡 _Movie ekak search karala, awashya number ekata reply karanna._${foot(ctx)}`;
 }
 
+
+// ------------------------------------------------------------
+//  Category menu  (.menu -> reply a number -> that category's page)
+// ------------------------------------------------------------
+const mBox = (title, lines) => `╭━━━〔 ${title} 〕━━━╮\n${lines.map(l => `┃ ${String(l).replace(/\n/g, '\n┃    ')}`).join('\n')}\n╰━━━━━━━━━━━━━━━━━━━╯`;
+const mCmd = (c, d) => `➤ *${PREFIX}${c}*${d ? `\n_${d}_` : ''}`;
+const mState = (ctx, groups) => SETTING_DEFS.filter(d => groups.includes(d.group)).map(d => `${ctx.settings[d.key] ? '✅' : '❌'} *${d.label}*\n_${PREFIX}${d.cmd} on/off_`);
+const MENU_CATS = [
+  { icon: '🎥', name: 'Movies & TV', sub: 'search · send · movie group', build: ctx => mBox('🎥 *MOVIES & TV*', [
+    mCmd('movie <name>', 'Search every source at once'), mCmd('m <name>', 'Short for .movie'), '',
+    '*Single source*', ...Object.values(SOURCES).map(x => `➤ *${PREFIX}${x.cmds[1]}* <name>  _${x.label}_`), mCmd('dz <name>', 'DubZoneLK (movies + series)'), '',
+    '*Owner · movie group*', mCmd('moviesend <group link>', 'Set your movie group'), mCmd('send <name>', 'Poster post + file straight to the group'),
+    mCmd('sendmovie <link> <name>', 'DubZoneLK full movie, else MovieBox trailer'),
+  ]) },
+  { icon: '📥', name: 'Downloaders', sub: 'youtube · apk · trailers', build: ctx => mBox('📥 *DOWNLOADERS*', [
+    mCmd('yt <name / link>', 'YouTube video or audio, any quality'), mCmd('apk <app name>', 'APKMody apps & games'), mCmd('mb <movie name>', 'MovieBox trailer'),
+    '', ...mState(ctx, ['Downloaders']),
+  ]) },
+  { icon: '🛡️', name: 'Protection', sub: 'anti delete · edit · call · link', build: ctx => mBox('🛡️ *PROTECTION*', [...mState(ctx, ['Protection', 'Groups']), '', mCmd('vv', 'Reply to a view-once message (owner)')]) },
+  { icon: '📡', name: 'Status & Chat', sub: 'auto view · like · react', build: ctx => mBox('📡 *STATUS & CHAT*', [...mState(ctx, ['Status', 'Chat']), '', `💡 _Status emojis: ${PREFIX}setting → Text & Branding_`]) },
+  { icon: '🧰', name: 'Tools', sub: 'alive · ping · react · panel', build: ctx => mBox('🧰 *TOOLS*', [
+    mCmd('menu', 'This menu'), mCmd('alive  /  ping', 'Speed + uptime'), mCmd('react <channel url> <emojis>', 'Channel reactions (owner)'), mCmd('panel', 'Get a web panel login key (owner)'),
+  ]) },
+  { icon: '⚙️', name: 'Settings', sub: 'number menu · web panel', build: ctx => mBox('⚙️ *SETTINGS (owner)*', [
+    mCmd('setting', 'Number-reply menu: switches + bot name, footers, caption'), '', ...mState(ctx, ['Mode']), '',
+    `🌐 *Web panel:* ${PUBLIC_URL ? `${PUBLIC_URL}/setting` : '/setting'}`, `🔐 _Login key comes to your WhatsApp (${PREFIX}panel)_`,
+  ]) },
+  { icon: '📜', name: 'Full command list', sub: 'everything in one message', build: ctx => menuText(ctx) },
+];
+function menuMain(ctx) {
+  const on = SETTING_DEFS.filter(d => ctx.settings[d.key]).length;
+  let t = `╭━━━━〔 🎬 *${botName(ctx)}* 🎬 〕━━━━╮\n┃ 👑 *Dev :* ${DEV}\n┃ ⏱️ *Uptime :* ${fmtUptime(process.uptime())}\n┃ 🔰 *Prefix :* ${PREFIX}\n┃ 🎛️ *Switches :* ${on}/${SETTING_DEFS.length} ON\n╰━━━━━━━━━━━━━━━━━━━━╯\n\n`;
+  t += `╭━━〔 📂 *MENU CATEGORIES* 〕\n`;
+  MENU_CATS.forEach((c, i) => { t += `┃ *${pad(i + 1)}* ➜ ${c.icon} *${c.name}*\n┃      _${c.sub}_\n`; });
+  t += `╰━━━━━━━━━━━━━━━━━━━━\n\n🔢 *Reply with a number* to open a category\n💡 _Movie ekak: ${PREFIX}movie <name>_${foot(ctx)}`;
+  return t;
+}
+async function sendMenuMain(ctx, chat, quoted) {
+  const { sock } = ctx;
+  const text = menuMain(ctx);
+  const sent = await sock.sendMessage(chat, { image: logoContent(), caption: text }, { quoted }).catch(() => sock.sendMessage(chat, { text }, { quoted }));
+  if (sent?.key?.id) addWait(ctx, chat, sent.key.id, 'menu', {});
+  return sent;
+}
+async function handleMenuPick(ctx, chat, msg, w, n) {
+  const { sock } = ctx;
+  w.exp = Date.now() + WAIT_TTL;
+  if (n === 0) return sendMenuMain(ctx, chat, msg);
+  const cat = MENU_CATS[n - 1];
+  if (!cat) return sock.sendMessage(chat, { text: `❌ 0 - ${MENU_CATS.length} athara number ekak denna.` }, { quoted: msg });
+  await sock.sendMessage(chat, { react: { text: cat.icon, key: msg.key } }).catch(() => {});
+  const sent = await sock.sendMessage(chat, { text: `${cat.build(ctx)}\n\n↩️ *0* = main menu  •  *1-${MENU_CATS.length}* = wena category${n === MENU_CATS.length ? '' : foot(ctx)}` }, { quoted: msg });
+  if (sent?.key?.id) addWait(ctx, chat, sent.key.id, 'menu', {});
+}
 
 // ---------- ⚡ sent-file cache: a movie uploaded once is re-sent INSTANTLY (forward, no re-upload) ----------
 const SENT_FILE = path.join(SESS_DIR, '_sent-cache.json');
@@ -480,8 +569,10 @@ async function handlePick(ctx, chat, msg, w, idx) {
   const { sock } = ctx;
   const quoted = msg;
   if (w.stage === 'settings') return handleSettingsPick(ctx, chat, msg, w, idx);
+  if (w.stage === 'menu') return handleMenuPick(ctx, chat, msg, w, idx + 1);
   if (w.stage.startsWith('dz_')) return handleDz(ctx, chat, msg, w, idx);
   if (w.stage.startsWith('yt_')) return handleYt(ctx, chat, msg, w, idx);
+  if (w.stage.startsWith('mb_')) return handleMb(ctx, chat, msg, w, idx);
   if (w.stage.startsWith('apk_')) return handleApk(ctx, chat, msg, w, idx);
   const list = w.stage === 'search' ? w.data.results : w.stage === 'episodes' ? w.data.episodes : w.data.links;
   if (!(idx >= 0 && idx < list.length)) {
@@ -740,6 +831,10 @@ async function sendFile(ctx, chat, quoted, meta, dl, dest = null) {
 
   let probe = null;
   try { probe = await probeUrl(dl.link); } catch { /* handled below */ }
+  if ((!probe || probe.html) && PD_RE.test(dl.link)) {            // 🛟 PixelDrain failed -> laksidu API
+    const alt = await pixeldrainFallback(dl.link);
+    if (alt) { try { const p2 = await probeUrl(alt); if (p2 && !p2.html) probe = p2; } catch { /* still failing */ } }
+  }
   if (!probe || probe.html) {
     await react('⚠️');
     return say(`⚠️ *Direct file ekak hamu unee naha*\n\n_Me link eka browser ekakin download karanna:_\n🔗 ${dl.link}`);
@@ -764,7 +859,16 @@ async function sendFile(ctx, chat, quoted, meta, dl, dest = null) {
   await fs.ensureDir(TMP_DIR);
   await dlSem.acquire();
   try {
-    await fastDownload(probe.url, tmp, probe);
+    try { await fastDownload(probe.url, tmp, probe); }
+    catch (e) {                                                   // PixelDrain limit hit mid-download -> retry via the API once
+      const alt = PD_RE.test(dl.link) ? await pixeldrainFallback(dl.link) : '';
+      if (!alt || alt === probe.url) throw e;
+      const p2 = await probeUrl(alt);
+      if (p2.html) throw e;
+      probe = p2;
+      await fs.remove(tmp).catch(() => {});
+      await fastDownload(probe.url, tmp, probe);
+    }
     react('📤');
     const real = probe.size || (await fs.stat(tmp)).size;
     await postFirst();
@@ -772,7 +876,7 @@ async function sendFile(ctx, chat, quoted, meta, dl, dest = null) {
       document: { stream: fs.createReadStream(tmp) },
       mimetype: mime,
       fileName,
-      caption: o.caption ? o.caption(real) + foot(ctx) : movieCaption(ctx, meta, dl, real),
+      caption: o.caption ? o.caption(real) + (dest ? movieFoot(ctx) : foot(ctx)) : movieCaption(ctx, meta, dl, real),
     }, opt);
     rememberSent(dl.link, sent);
     await finished();
@@ -1136,6 +1240,118 @@ async function cmdMovieSetGroup(ctx, chat, msg, args) {
 }
 
 // ------------------------------------------------------------
+//  .mb  MovieBox  (search -> trailer)   +   .sendmovie <group link> <name>
+// ------------------------------------------------------------
+const imgOf = x => [x?.poster, x?.image, x?.thumbnail, x?.cover?.url, typeof x?.cover === 'string' ? x.cover : ''].find(v => typeof v === 'string' && v.startsWith('http')) || '';
+const mbGet = async (p, params) => {
+  if (!MB_KEY) throw new Error('MOVIEBOX_API_KEY .env eke set karala ne.');
+  const r = await web.get(`${MB_API}/${p}`, { params: { ...params, apikey: MB_KEY }, timeout: 20000 });
+  if (!r.data?.success) throw new Error('MovieBox API failed');
+  return r.data.result;
+};
+const mbSearch = q => cached(`mb:${q.toLowerCase()}`, 10 * 60 * 1000, async () => {
+  const r = await mbGet('search', { q });
+  return (Array.isArray(r?.results) ? r.results : []).filter(x => x?.title && x?.detailPath);
+});
+async function mbTrailer(item) {                      // MovieBox only has the trailer, not the full movie
+  const d = await mbGet('details', { url: item.detailPath });
+  const url = fixUrl(d?.trailer?.url);
+  return url.startsWith('http') ? { url, details: d } : null;
+}
+const mbMeta = (item, d) => ({
+  title: `${item.title} (Trailer)`, site: 'MovieBox', poster: imgOf(item) || imgOf(d),
+  file: { ext: 'mp4', mime: 'video/mp4', name: `${safeName(item.title)}_Trailer.mp4`, caption: () => `🎬 *${item.title} (Trailer)*\n\n📝 _Full movie not available for direct download._` },
+});
+
+async function cmdMb(ctx, chat, msg, q) {
+  const { sock } = ctx;
+  const say = t => sock.sendMessage(chat, { text: t + foot(ctx) }, { quoted: msg });
+  if (!q) return say(`❌ *Usage:* ${PREFIX}mb <movie name>\n\n📝 *Example:*\n${PREFIX}mb avatar`);
+  await sock.sendMessage(chat, { react: { text: '🔍', key: msg.key } }).catch(() => {});
+  try {
+    const results = (await mbSearch(q)).slice(0, 10);
+    if (!results.length) return say(`❌ *No results found for:* ${q}`);
+    let t = `🎬 *MOVIEBOX SEARCH*\n📋 « ${clip(q, 40)} »\n\n`;
+    results.forEach((it, i) => { const y = String(it.year || it.releaseDate || '').slice(0, 4); t += `*${pad(i + 1)}* ➜ ${clip(it.title, 45)}${y ? `\n      📅 ${y}` : ''}\n`; });
+    t += `\n_MovieBox eken trailer eka witharai._\n🔢 *Reply with a number*${foot(ctx)}`;
+    const sent = await sendRich(ctx, chat, imgOf(results[0]) || logoContent(), t, msg);
+    addWait(ctx, chat, sent.key.id, 'mb_search', { results });
+  } catch (e) {
+    await sock.sendMessage(chat, { react: { text: '❌', key: msg.key } }).catch(() => {});
+    await say(`❌ *API Error:* ${clip(e.message, 150)}`);
+  }
+}
+
+async function handleMb(ctx, chat, msg, w, idx) {
+  const { sock } = ctx;
+  const list = w.data.results;
+  if (!(idx >= 0 && idx < list.length)) return sock.sendMessage(chat, { text: `❌ 1 - ${list.length} athara number ekak denna.` }, { quoted: msg });
+  await sock.sendMessage(chat, { react: { text: '⏳', key: msg.key } }).catch(() => {});
+  try {
+    const item = list[idx];
+    const tr = await mbTrailer(item);
+    if (!tr) {
+      await sock.sendMessage(chat, { react: { text: '⚠️', key: msg.key } }).catch(() => {});
+      return sock.sendMessage(chat, { text: `⚠️ *${item.title}* ekata trailer ekak naha.${foot(ctx)}` }, { quoted: msg });
+    }
+    return sendFile(ctx, chat, msg, mbMeta(item, tr.details), { link: tr.url, quality: 'Trailer', tag: '' });
+  } catch (e) {
+    await sock.sendMessage(chat, { react: { text: '❌', key: msg.key } }).catch(() => {});
+    await sock.sendMessage(chat, { text: `❌ *Error:* ${clip(e.message, 200)}${foot(ctx)}` }, { quoted: msg });
+  }
+}
+
+// .sendmovie <group link> <movie name>  ->  DubZoneLK full movie first, MovieBox trailer if DZ has none
+async function cmdSendMovie(ctx, chat, msg, args) {
+  const { sock } = ctx;
+  const say = t => sock.sendMessage(chat, { text: t + foot(ctx) }, { quoted: msg });
+  const link = args[0] || '', name = args.slice(1).join(' ').trim();
+  if (!link || !name) return say(`❌ *Usage:* ${PREFIX}sendmovie <group_link> <movie_name>\n\n📝 *Example:*\n${PREFIX}sendmovie https://chat.whatsapp.com/ABCDEFG Avatar`);
+  const code = (link.match(/chat\.whatsapp\.com\/([A-Za-z0-9]{10,32})/) || [])[1];
+  if (!code) return say('❌ *Invalid WhatsApp group link!*');
+  await sock.sendMessage(chat, { react: { text: '⏳', key: msg.key } }).catch(() => {});
+
+  let dest;
+  try { dest = await resolveMovieGroup(ctx, code); }
+  catch (e) { await sock.sendMessage(chat, { react: { text: '❌', key: msg.key } }).catch(() => {}); return say(`❌ ${e.message}\n\n💡 _Bot eka adala group ekata join wela inna oni._`); }
+  await say(`🔍 *Searching "${clip(name, 40)}"...*\n_Checking DubZoneLK & MovieBox_\n📤 ${dest.name}`);
+
+  // 1) DubZoneLK - full movie (direct links only)
+  if (DZ_KEY) {
+    try {
+      const r = await web.get(`${DZ_API}/search`, { params: { q: name, query: name, type: 'all', api_key: DZ_KEY }, timeout: 15000 });
+      const item = (r.data?.status && Array.isArray(r.data.results) ? r.data.results : []).find(x => String(x.type).toLowerCase() === 'movie');
+      if (item) {
+        const d = (await dzGet('info', { url: item.url })).data;
+        const direct = (d?.download_links || []).find(l => l.link_type === 'direct');
+        const dl = direct && dzLinks([direct])[0];
+        if (dl) {
+          await say(`📥 *Found full movie on DubZoneLK!*\n🎞️ ${dl.quality}`);
+          return sendFile(ctx, chat, msg, {
+            title: d.imdb_title || item.title, year: d.year || item.year, poster: d.poster || item.poster, site: 'DubZoneLK',
+            imdb: d.imdb_rating, duration: d.runtime, genres: (d.genres || []).join(', '), story: d.description,
+          }, dl, dest);
+        }
+      }
+    } catch (e) { console.log(`[${ctx.number}] sendmovie DZ failed:`, e.message); }
+  }
+
+  // 2) MovieBox - trailer fallback
+  if (MB_KEY) {
+    try {
+      const item = (await mbSearch(name))[0];
+      const tr = item && await mbTrailer(item);
+      if (tr) {
+        await say('📥 *DZ eke naha. MovieBox eke hambuna - Trailer eka yawanawa...*');
+        return sendFile(ctx, chat, msg, mbMeta(item, tr.details), { link: tr.url, quality: 'Trailer', tag: '' }, dest);
+      }
+    } catch (e) { console.log(`[${ctx.number}] sendmovie MovieBox failed:`, e.message); }
+  }
+  await sock.sendMessage(chat, { react: { text: '❌', key: msg.key } }).catch(() => {});
+  return say(`❌ *"${clip(name, 40)}" kisima database ekakath hamu unee naha, nathnam download links naha.*`);
+}
+
+// ------------------------------------------------------------
 //  .yt  YouTube  (search -> quality -> file)
 // ------------------------------------------------------------
 const isYtUrl = s => /(youtube\.com|youtu\.be)\//i.test(s);
@@ -1226,11 +1442,11 @@ async function cmdApk(ctx, chat, msg, q) {
   if (!q) return say(`❌ *Usage:* ${PREFIX}apk <app name>\n\n📝 *Example:*\n${PREFIX}apk whatsapp`);
   await sock.sendMessage(chat, { react: { text: '🔍', key: msg.key } }).catch(() => {});
   try {
-    const res = await cached(`apks:${q.toLowerCase()}`, 10 * 60 * 1000, () => supun(APK_SEARCH_PATH, { q, query: q, limit: 10 }, 20000));
-    const results = pickArr(res).filter(x => x?.title && (x.url || x.link)).slice(0, 10);
+    const res = await cached(`apks:${q.toLowerCase()}`, 10 * 60 * 1000, () => supun(APK_SEARCH_PATH, { query: q, page: 1 }, 20000));
+    const results = (res?.success && Array.isArray(res.result?.items) ? res.result.items : pickArr(res)).filter(x => x?.title).slice(0, 10);
     if (!results.length) return say(`❌ *No apps found for:* ${q}`);
     let t = `📱 *APK SEARCH*\n📋 « ${clip(q, 40)} »\n\n`;
-    results.forEach((it, i) => { t += `*${pad(i + 1)}* ➜ ${clip(it.title, 50)}${it.version ? `\n      📦 ${it.version}` : ''}\n`; });
+    results.forEach((it, i) => { t += `*${pad(i + 1)}* ➜ ${clip(it.title, 50)}${it.version ? `\n      🏷 ${String(it.version).split('•')[0].trim()}` : ''}\n`; });
     t += `\n🔢 *Reply with a number*${foot(ctx)}`;
     const sent = await sendRich(ctx, chat, results[0].icon || results[0].image || results[0].thumbnail || logoContent(), t, msg);
     addWait(ctx, chat, sent.key.id, 'apk_search', { results });
@@ -1249,13 +1465,15 @@ async function handleApk(ctx, chat, msg, w, idx) {
   try {
     if (w.stage === 'apk_search') {
       const it = list[idx];
-      const res = await cached(`apki:${it.url || it.link}`, 15 * 60 * 1000, () => supun(APK_INFO_PATH, { url: it.url || it.link }));
+      const itemUrl = it.url || it.link || it.href || it.detail || it.detailUrl || it.path || '';
+      if (!itemUrl) throw new Error(`Item eke url field eka hamu unee naha (keys: ${Object.keys(it).join(', ')})`);
+      const res = await cached(`apki:${itemUrl}`, 15 * 60 * 1000, () => supun(APK_INFO_PATH, { url: itemUrl }));
       const d = res?.result || res?.data || res;
       const downloads = (Array.isArray(d?.downloads) ? d.downloads : []).map(x => ({
         url: fixUrl(x.url || x.downloadUrl || x.link), size: x.size || x.sizeStr || 'N/A', sizeBytes: Number(x.sizeBytes) || 0, fileName: x.fileName || '',
       })).filter(x => x.url.startsWith('http'));
       if (!downloads.length) throw new Error('Download links hamu unee naha.');
-      const info = { title: d.title || it.title, version: d.version || it.version || 'N/A', icon: d.icon || d.image || d.thumbnail || it.icon || it.image, downloads };
+      const info = { title: d.title || it.title, version: String(d.version || it.version || 'N/A').split('•')[0].trim(), icon: d.icon || d.image || d.thumbnail || it.icon || it.image, downloads };
       let t = `📱 *${info.title}*\n📦 *Version:* ${info.version}\n\n*📥 DOWNLOAD OPTIONS (${downloads.length})*\n`;
       downloads.forEach((x, i) => { t += `*${pad(i + 1)}* ➜ 📥 ${x.fileName ? clip(x.fileName, 36) : 'APK'} 💾 ${x.size}\n`; });
       t += `\n🔢 *Reply with a number*${foot(ctx)}`;
@@ -1367,7 +1585,17 @@ async function onMessage(ctx, msg, type) {
     return reply({ text: `⚙️ *${TOGGLE_NAMES[key]}* → ${ctx.settings[key] ? '✅ ON' : '❌ OFF'}${foot(ctx)}` });
   }
 
-  if (['menu', 'help', 'start'].includes(cmd)) return reply({ image: logoContent(), caption: menuText(ctx) }).catch(() => reply({ text: menuText(ctx) }));
+  if (['menu', 'help', 'start'].includes(cmd)) return sendMenuMain(ctx, chat, msg);
+  if (['fullmenu', 'commands', 'cmds'].includes(cmd)) return reply({ text: menuText(ctx) });
+
+  if (['panel', 'login'].includes(cmd)) {
+    if (!isOwner) return reply({ text: `🔒 Owner only command.${foot(ctx)}` });
+    try {
+      await issueLoginKey(ctx);
+      if (numOf(chat) !== ctx.number) await reply({ text: `🔐 Login key eka oyage *Message yourself* chat ekata yawwa.${foot(ctx)}` });
+    } catch { await reply({ text: `❌ Key eka yawanna beri una.${foot(ctx)}` }); }
+    return;
+  }
 
   if (['alive', 'ping', 'status'].includes(cmd)) {
     const t0 = Date.now();
@@ -1387,6 +1615,14 @@ async function onMessage(ctx, msg, type) {
   if (cmd === 'moviesend') {
     if (!isOwner) return reply({ text: `🔒 Owner only command.${foot(ctx)}` });
     return cmdMovieSetGroup(ctx, chat, msg, args);
+  }
+  if (cmd === 'mb') {
+    if (ctx.settings.DL_MB === false) return reply({ text: `🚫 .mb owner disable karala thiyenne.${foot(ctx)}` });
+    return cmdMb(ctx, chat, msg, args.join(' '));
+  }
+  if (cmd === 'sendmovie') {
+    if (!isOwner) return reply({ text: `🔒 Owner only command.${foot(ctx)}` });
+    return cmdSendMovie(ctx, chat, msg, args);
   }
   if (cmd === 'yt') {
     if (ctx.settings.DL_YT === false) return reply({ text: `🚫 .yt owner disable karala thiyenne.${foot(ctx)}` });
@@ -1511,7 +1747,7 @@ async function startBot(number, res = null, attempt = 0) {
         await sleep(2500);
         await sock.sendMessage(jidNormalizedUser(sock.user.id), {
           image: logoContent(),
-          caption: `✅ *${botName(ctx)} CONNECTED!*\n\n👑 *Dev:* ${DEV}\n🔰 *Prefix:* ${PREFIX}\n\n_${PREFIX}menu kiyala type karanna_${foot(ctx)}`,
+          caption: `✅ *${botName(ctx)} CONNECTED!*\n\n👑 *Dev:* ${DEV}\n🔰 *Prefix:* ${PREFIX}\n🌐 *Web panel:* /setting → number eka dala *Send key* → login key eka methanata enawa\n\n_${PREFIX}menu kiyala type karanna_${foot(ctx)}`,
         }).catch(() => {});
       }
     }
@@ -1620,21 +1856,48 @@ router.get('/', async (req, res) => {
   }
 });
 
-// ---------- 🌐 /setting panel API (protected by ADMIN_KEY) ----------
+// ---------- 🔐 web panel login: a random one-time key is sent to the owner's own WhatsApp ----------
+const LOGIN_TTL = 5 * 60 * 1000, TOKEN_TTL = 12 * 3600 * 1000;
+const loginKeys = new Map();     // number -> { key, exp, tries, sentAt }
+const panelTokens = new Map();   // token  -> { n, exp }
+const KEY_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const makeLoginKey = () => Array.from({ length: 8 }, () => KEY_CHARS[crypto.randomInt(KEY_CHARS.length)]).join('');
+const normKey = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+async function issueLoginKey(ctx) {
+  const key = makeLoginKey();
+  await ctx.sock.sendMessage(jidNormalizedUser(ctx.sock.user.id), {
+    text: `🔐 *WEB PANEL LOGIN KEY*\n\n🔑 *${key.slice(0, 4)}-${key.slice(4)}*\n\n⏳ Valid for 5 minutes • one use only\n🌐 ${PUBLIC_URL ? `${PUBLIC_URL}/setting` : 'Open /setting on your bot website'}\n\n_Oya request karey naththam me message eka ignore karanna._${foot(ctx)}`,
+  });
+  loginKeys.set(ctx.number, { key, exp: Date.now() + LOGIN_TTL, tries: 0, sentAt: Date.now() });
+}
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, v] of loginKeys) if (v.exp < now) loginKeys.delete(k);
+  for (const [k, v] of panelTokens) if (v.exp < now) panelTokens.delete(k);
+}, 10 * 60 * 1000).unref();
+
+// ---------- 🌐 /setting panel API (session token from the WhatsApp key, or the optional ADMIN_KEY) ----------
 const ADMIN_KEY = process.env.ADMIN_KEY || '';
 const badAuth = new Map();
 function adminGuard(req, res) {
-  if (!ADMIN_KEY) { res.status(503).json({ error: 'ADMIN_KEY is not set in .env' }); return false; }
+  const n = String(req.query?.number || req.body?.number || '').replace(/\D/g, '');
   const now = Date.now();
   const fails = (badAuth.get(req.ip) || []).filter(t => now - t < 10 * 60 * 1000);
-  if (fails.length >= 8) { res.status(429).json({ error: 'Too many wrong keys. Wait 10 minutes.' }); return false; }
-  const k = Buffer.from(String(req.headers['x-admin-key'] || ''));
-  const a = Buffer.from(ADMIN_KEY);
-  if (k.length !== a.length || !crypto.timingSafeEqual(k, a)) {
-    fails.push(now); badAuth.set(req.ip, fails);
-    res.status(401).json({ error: 'Wrong admin key.' }); return false;
+  if (fails.length >= 8) { res.status(429).json({ error: 'Too many failed attempts. Wait 10 minutes.' }); return false; }
+  const tok = String(req.headers['x-session-token'] || '');
+  if (tok) {
+    const t = panelTokens.get(tok);
+    if (t && t.exp > now && t.n === n) return true;
+    if (t && t.exp <= now) panelTokens.delete(tok);
   }
-  return true;
+  const ak = String(req.headers['x-admin-key'] || '');
+  if (ak && ADMIN_KEY) {
+    const k = Buffer.from(ak), a = Buffer.from(ADMIN_KEY);
+    if (k.length === a.length && crypto.timingSafeEqual(k, a)) return true;
+  }
+  fails.push(now); badAuth.set(req.ip, fails);
+  res.status(401).json({ error: tok || ak ? 'Session expired or wrong key. Please log in again.' : 'Please log in first.' });
+  return false;
 }
 const panelData = ctx => ({
   online: ctx.open,
@@ -1656,6 +1919,41 @@ router.post('/settings', (req, res) => {
   if (!sessions.get(n)) return res.status(404).json({ error: 'This number is not paired with the bot.' });
   setSettings(n, req.body?.changes);
   res.json(panelData(sessions.get(n)));
+});
+
+router.post('/login/request', async (req, res) => {
+  const n = String(req.body?.number || '').replace(/\D/g, '');
+  if (n.length < 9 || n.length > 15) return res.status(400).json({ error: 'Enter a valid WhatsApp number with country code.' });
+  const now = Date.now();
+  const arr = (badAuth.get(`req:${req.ip}`) || []).filter(t => now - t < 10 * 60 * 1000);
+  if (arr.length >= 6) return res.status(429).json({ error: 'Too many requests. Please wait a few minutes.' });
+  const ctx = sessions.get(n);
+  if (!ctx) return res.status(404).json({ error: 'This number is not paired with the bot.' });
+  if (!ctx.open) return res.status(409).json({ error: 'Bot is offline right now. Try again in a moment.' });
+  const prev = loginKeys.get(n);
+  if (prev && now - prev.sentAt < 30000) return res.status(429).json({ error: 'A key was just sent. Wait 30 seconds before asking again.' });
+  arr.push(now); badAuth.set(`req:${req.ip}`, arr);
+  try { await issueLoginKey(ctx); res.json({ ok: true, expiresIn: LOGIN_TTL / 1000 }); }
+  catch (e) { res.status(502).json({ error: 'Could not send the key on WhatsApp. Try again.' }); }
+});
+
+router.post('/login/verify', (req, res) => {
+  const n = String(req.body?.number || '').replace(/\D/g, '');
+  const now = Date.now();
+  const fails = (badAuth.get(req.ip) || []).filter(t => now - t < 10 * 60 * 1000);
+  if (fails.length >= 8) return res.status(429).json({ error: 'Too many failed attempts. Wait 10 minutes.' });
+  const rec = loginKeys.get(n);
+  if (!rec || rec.exp < now) return res.status(401).json({ error: 'No active key. Tap "Send key to WhatsApp" first.' });
+  if (++rec.tries > 5) { loginKeys.delete(n); return res.status(429).json({ error: 'Too many wrong tries. Request a new key.' }); }
+  const k = Buffer.from(normKey(req.body?.key)), a = Buffer.from(rec.key);
+  if (k.length !== a.length || !crypto.timingSafeEqual(k, a)) {
+    fails.push(now); badAuth.set(req.ip, fails);
+    return res.status(401).json({ error: `Wrong key (${Math.max(0, 5 - rec.tries)} tries left).` });
+  }
+  loginKeys.delete(n);
+  const token = crypto.randomBytes(24).toString('hex');
+  panelTokens.set(token, { n, exp: now + TOKEN_TTL });
+  res.json({ token, expiresIn: TOKEN_TTL / 1000 });
 });
 
 router.post('/moviegroup', async (req, res) => {
