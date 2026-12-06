@@ -87,7 +87,27 @@ button.sm{width:auto;margin:0;padding:9px 16px;font-size:14px;border-radius:12px
 .cmds{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px}
 .cmd{background:rgba(3,6,20,.45);border:1px solid var(--edge);border-radius:14px;padding:12px 14px;box-shadow:inset 0 1px 0 rgba(255,255,255,.12)}
 .cmd b{display:block;font-size:14px;color:var(--cyan);margin-bottom:2px}.cmd span{color:var(--mut);font-size:12.5px}
-@media(prefers-reduced-motion:reduce){button,.tg,.tg::after{transition:none}html{scroll-behavior:auto}}
+.steps{display:flex;gap:8px;margin:2px 0 16px}
+.stp{flex:1;text-align:center;padding:8px 10px;border-radius:12px;font-size:13px;font-weight:600;color:var(--mut);background:rgba(3,6,20,.45);border:1px solid var(--edge)}
+.stp.on{color:#041030;background:linear-gradient(120deg,#9fb0ff,#5fe3ff);border-color:transparent}
+.sent{margin:0 0 14px;padding:12px 14px;border-radius:14px;font-size:14px;background:rgba(79,232,184,.1);border:1px solid rgba(79,232,184,.35);color:#d8fff3}
+input.keyin{text-align:center;font:700 26px "JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;letter-spacing:6px;text-transform:uppercase}
+details.adm{margin-top:18px;color:var(--mut);font-size:13px}details.adm summary{cursor:pointer;padding:4px 0}details.adm input{margin-top:8px;font-size:15px;letter-spacing:0}
+.who{display:flex;align-items:center;gap:12px;min-width:0}.who b{display:block;font-size:16px;word-break:break-all}
+.av{flex:none;width:46px;height:46px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:16px;color:#041030;background:conic-gradient(from 210deg,#8b7bff,#5fe3ff,#fff,#8b7bff);box-shadow:0 0 18px rgba(95,227,255,.35)}
+.pright{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.pill2{display:inline-flex;align-items:center;gap:7px;padding:6px 12px;border-radius:99px;font-size:12.5px;border:1px solid var(--edge);background:rgba(3,6,20,.45)}
+.chips{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0 4px}
+.chip{padding:6px 12px;border-radius:99px;font-size:12.5px;color:var(--ice);background:rgba(139,123,255,.16);border:1px solid rgba(139,123,255,.4)}
+.chip b{color:#fff}
+.gcard{margin:14px 0;padding:6px 16px;border-radius:18px;background:rgba(3,6,20,.35);border:1px solid var(--edge);box-shadow:inset 0 1px 0 rgba(255,255,255,.1)}
+.ghead{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 0 6px;border-bottom:1px solid rgba(200,230,255,.12)}
+.ghead b{font-size:15px}.ghead small{display:block;color:var(--mut);font-size:12px}
+.gbtns{display:flex;gap:6px}.gbtns button{padding:6px 11px;font-size:12px;border-radius:10px}
+.gcard .sw:last-child{border-bottom:0}
+.toast{position:fixed;left:50%;bottom:24px;transform:translate(-50%,30px);opacity:0;pointer-events:none;z-index:50;max-width:calc(100% - 32px);padding:12px 18px;border-radius:14px;font-size:14px;font-weight:600;color:#041030;background:linear-gradient(120deg,#9fb0ff,#5fe3ff);box-shadow:0 12px 36px rgba(0,0,0,.5);transition:opacity .25s,transform .25s}
+.toast.show{opacity:1;transform:translate(-50%,0)}.toast.ok{background:linear-gradient(120deg,#4fe8b8,#5fe3ff)}.toast.err{background:linear-gradient(120deg,#ff7a94,#ffb36b)}
+@media(prefers-reduced-motion:reduce){button,.tg,.tg::after,.toast{transition:none}html{scroll-behavior:auto}}
 </style>
 </head>
 <body>
@@ -142,6 +162,8 @@ button.sm{width:auto;margin:0;padding:9px 16px;font-size:14px;border-radius:12px
     <div class="cmds">
       <div class="cmd"><b>.movie &lt;name&gt;</b><span>Search 7 Sinhala-sub sites, pick a number, get the file</span></div>
       <div class="cmd"><b>.yt &lt;name / link&gt;</b><span>YouTube video or audio in any quality</span></div>
+      <div class="cmd"><b>.mb &lt;movie&gt;</b><span>MovieBox search → trailer</span></div>
+      <div class="cmd"><b>.sendmovie &lt;link&gt; &lt;name&gt;</b><span>One shot: DubZoneLK full movie, else MovieBox trailer, straight to a group (owner)</span></div>
       <div class="cmd"><b>.apk &lt;app&gt;</b><span>Search &amp; download APKMody apps</span></div>
       <div class="cmd"><b>.moviesend &lt;group link&gt;</b><span>Set your movie group (owner)</span></div>
       <div class="cmd"><b>.send &lt;movie&gt;</b><span>Post poster + file straight to the movie group (owner)</span></div>
@@ -156,20 +178,42 @@ button.sm{width:auto;margin:0;padding:9px 16px;font-size:14px;border-radius:12px
 
   <div id="setView" style="display:none">
     <section class="card" id="loginBox">
-      <h2>Bot settings</h2>
-      <label for="sn">Paired WhatsApp number</label>
-      <input id="sn" type="tel" inputmode="numeric" placeholder="94771234567" autocomplete="off">
-      <label for="sk" style="margin-top:12px">Admin key (ADMIN_KEY from .env)</label>
-      <input id="sk" type="password" placeholder="••••••••" autocomplete="off">
-      <button id="sl">Open settings</button>
+      <h2>🔐 Settings login</h2>
+      <div class="steps"><span class="stp on" id="st1">1 · Your number</span><span class="stp" id="st2">2 · Login key</span></div>
+
+      <div id="lg1">
+        <label for="sn">Paired WhatsApp number (with country code)</label>
+        <input id="sn" type="tel" inputmode="numeric" placeholder="94771234567" autocomplete="off">
+        <button id="sreq">Send login key to WhatsApp</button>
+        <div class="hint">A random one-time key is sent to your own WhatsApp (<b>Message yourself</b>). It works for 5 minutes. You can also send <b>.panel</b> to the bot.</div>
+      </div>
+
+      <div id="lg2" style="display:none">
+        <div class="sent">📲 Key sent to <b id="sentTo"></b> — open <b>Message yourself</b> in WhatsApp.</div>
+        <label for="sk">Login key</label>
+        <input id="sk" class="keyin" type="text" maxlength="9" placeholder="XXXX-XXXX" autocomplete="one-time-code" autocapitalize="characters" spellcheck="false">
+        <button id="sl">Open settings</button>
+        <div class="row"><button class="btn2 sm" id="sresend" disabled>Resend</button><button class="btn2 sm" id="sback">Change number</button></div>
+      </div>
+
       <div class="msg" id="smsg" role="status"></div>
+      <details class="adm"><summary>Use the admin key instead</summary>
+        <input id="sak" type="password" placeholder="ADMIN_KEY from .env" autocomplete="off">
+        <button class="btn2 sm" id="sadm" style="margin-top:8px">Open with admin key</button>
+      </details>
     </section>
+
     <section class="card" id="panel" style="display:none">
-      <div class="phead"><h2>Settings <span class="hint" id="who"></span></h2><button class="btn2 sm" id="logout">Log out</button></div>
+      <div class="phead">
+        <div class="who"><div class="av" id="av">··</div><div><b id="whoNum">…</b><div class="hint" style="margin:0" id="whoSub"></div></div></div>
+        <div class="pright"><span class="pill2"><span class="dot" id="pdot"></span><span id="pst">…</span></span><button class="btn2 sm" id="logout">Log out</button></div>
+      </div>
+      <div class="chips" id="chips"></div>
+
       <div class="tabs" id="tabs" role="tablist">
-        <button class="tab on" data-t="tg" role="tab">Switches</button>
-        <button class="tab" data-t="tx" role="tab">Text &amp; Branding</button>
-        <button class="tab" data-t="mg" role="tab">Movie group</button>
+        <button class="tab on" data-t="tg" role="tab">🎛️ Switches</button>
+        <button class="tab" data-t="tx" role="tab">✏️ Text &amp; Branding</button>
+        <button class="tab" data-t="mg" role="tab">🎬 Movie group</button>
       </div>
 
       <div id="tab-tg">
@@ -189,11 +233,10 @@ button.sm{width:auto;margin:0;padding:9px 16px;font-size:14px;border-radius:12px
         <button id="mgset">Set movie group</button>
         <div class="hint">The bot joins the group if it isn't a member yet. Then in WhatsApp send <b>.send avatar</b> — pick the movie as usual and the poster post + file go to this group.</div>
       </div>
-
-      <div class="msg" id="pmsg" role="status"></div>
     </section>
     <div class="nav"><a href="/">← Back to pairing</a></div>
   </div>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <footer>© SHAGGY MOVIE BOT • DEV BY NETHUM AKASH</footer>
 </div>
@@ -234,21 +277,54 @@ $('copy').onclick=function(){
 /* ---------- settings panel (/setting) ---------- */
 var SET=location.pathname.replace(/\/+$/,'')==='/setting';
 if(SET){$('mainView').style.display='none';$('setView').style.display='block';document.title='SHAGGY MOVIE BOT | Settings'}
-var sNum='',sKey='',cur=null,filt='';
-function say(t,c){var m=$('pmsg');m.className='msg'+(c?' '+c:'');m.textContent=t||''}
+var sNum='',sTok='',sAdm='',cur=null,filt='',resendT=null;
+var ICON={'Protection':'🛡️','Status':'📡','Groups':'👥','Chat':'💬','Mode':'⚙️','Downloaders':'📥','Movie sources':'🎬'};
+function toast(t,c){var e=$('toast');e.textContent=t;e.className='toast show'+(c?' '+c:'');clearTimeout(toast._t);toast._t=setTimeout(function(){e.className='toast'},c==='err'?4200:2000)}
+function smsg(t,c){var m=$('smsg');m.className='msg'+(c?' '+c:'');m.textContent=t||''}
 function req(method,path,body){
-  return fetch(path+(method==='GET'?'?number='+sNum:''),{method:method,headers:{'x-admin-key':sKey,'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined})
-  .then(function(r){return r.json().then(function(d){return{ok:r.ok,d:d}})});
+  var hd={'Content-Type':'application/json'};
+  if(sTok)hd['x-session-token']=sTok;else if(sAdm)hd['x-admin-key']=sAdm;
+  return fetch(path+(method==='GET'?'?number='+sNum:''),{method:method,headers:hd,body:body?JSON.stringify(body):undefined})
+  .then(function(r){return r.json().then(function(d){return{ok:r.ok,s:r.status,d:d}})});
 }
 function sapi(method,body){return req(method,'/code/settings',body)}
 function wa(s){return esc(s).replace(/\*([^*\n]+)\*/g,'<b>$1</b>').replace(/(^|\s)_([^_\n]+)_(?=\s|$|[.,!?])/g,'$1<i>$2</i>').replace(/\n/g,'<br>')}
+function authFail(x){
+  if(x&&x.s===401){showLogin('Session expired — please log in again.');return true}
+  return false;
+}
+function showLogin(msg){
+  try{sessionStorage.removeItem('shaggyPanel')}catch(e){}
+  sTok='';sAdm='';cur=null;$('panel').style.display='none';$('loginBox').style.display='block';
+  step(1);smsg(msg||'', msg?'err':'');
+}
+function step(n){
+  $('lg1').style.display=n===1?'block':'none';$('lg2').style.display=n===2?'block':'none';
+  $('st1').className='stp'+(n===1?' on':'');$('st2').className='stp'+(n===2?' on':'');
+}
+function cooldown(){
+  var left=30,b=$('sresend');b.disabled=true;clearInterval(resendT);
+  b.textContent='Resend ('+left+'s)';
+  resendT=setInterval(function(){left--;if(left<=0){clearInterval(resendT);b.disabled=false;b.textContent='Resend'}else b.textContent='Resend ('+left+'s)'},1000);
+}
 
+/* ----- paint ----- */
+function groupOf(g){return cur.defs.filter(function(x){return x.group===g})}
 function paintToggles(){
-  var g='',h='',q=filt.toLowerCase();
+  var q=filt.toLowerCase(),order=[],by={};
   cur.defs.forEach(function(x){
     if(q&&(x.label+' '+x.desc+' '+x.group).toLowerCase().indexOf(q)<0)return;
-    if(x.group!==g){g=x.group;h+='<div class="gh">'+esc(g)+'</div>'}
-    h+='<div class="sw"><div><b>'+esc(x.label)+'</b><small>'+esc(x.desc)+'</small>'+(x.warn?'<br><em>⚠ '+esc(x.warn)+'</em>':'')+'</div><button class="tg'+(cur.values[x.key]?' on':'')+'" data-k="'+x.key+'" aria-label="'+esc(x.label)+'" aria-pressed="'+(!!cur.values[x.key])+'"></button></div>';
+    if(!by[x.group]){by[x.group]=[];order.push(x.group)}by[x.group].push(x);
+  });
+  var h='';
+  order.forEach(function(g){
+    var all=groupOf(g),on=all.filter(function(x){return cur.values[x.key]}).length;
+    h+='<div class="gcard"><div class="ghead"><div><b>'+(ICON[g]||'•')+' '+esc(g)+'</b><small>'+on+' of '+all.length+' on</small></div>'+
+       '<div class="gbtns"><button class="btn2" data-all="1" data-g="'+esc(g)+'">All on</button><button class="btn2" data-all="0" data-g="'+esc(g)+'">All off</button></div></div>';
+    by[g].forEach(function(x){
+      h+='<div class="sw"><div><b>'+esc(x.label)+'</b><small>'+esc(x.desc)+'</small>'+(x.warn?'<br><em>⚠ '+esc(x.warn)+'</em>':'')+'</div><button class="tg'+(cur.values[x.key]?' on':'')+'" data-k="'+x.key+'" aria-label="'+esc(x.label)+'" aria-pressed="'+(!!cur.values[x.key])+'"></button></div>';
+    });
+    h+='</div>';
   });
   $('list').innerHTML=h||'<div class="hint">No settings match “'+esc(filt)+'”.</div>';
 }
@@ -272,76 +348,113 @@ function preview(){
   var cap=tpl.replace(/\{(\w+)\}/g,function(m,k){return k in v?v[k]:m}).trim();
   $('pv').innerHTML=wa(cap)+'<div class="q">'+esc(foot)+'</div>';
 }
-function paintHead(){$('who').textContent='• '+sNum+(cur.online?' (online)':' (offline)')}
+function paintHead(){
+  $('av').textContent=String(sNum).slice(-2);$('whoNum').textContent='+'+sNum;
+  $('whoSub').textContent=cur.info.botName+' • prefix '+cur.info.prefix;
+  $('pdot').className='dot'+(cur.online?' on':'');$('pst').textContent=cur.online?'Online':'Offline';
+  var on=cur.defs.filter(function(x){return cur.values[x.key]}).length;
+  $('chips').innerHTML='<span class="chip"><b>'+on+'</b> / '+cur.defs.length+' switches on</span><span class="chip">Movie group: <b>'+esc(cur.info.movieGroup||'not set')+'</b></span>';
+}
 function paintGroup(){var g=cur.info.movieGroup;$('mgcur').textContent=g||'Not set';$('mgrm').style.display=g?'':'none'}
 function paint(d,full){cur=d;paintHead();paintToggles();paintGroup();if(full)paintTexts();preview()}
 
-function doLogin(){
-  var m=$('smsg');m.className='msg';m.textContent='';
-  if(sNum.length<9||!sKey){m.className='msg err';m.textContent='Enter the number and the admin key.';return}
-  sapi('GET').then(function(x){
-    if(!x.ok){m.className='msg err';m.textContent=x.d.error||'Failed.';try{sessionStorage.removeItem('shaggyAdmin')}catch(e){}return}
-    try{sessionStorage.setItem('shaggyAdmin',JSON.stringify({n:sNum,k:sKey}));localStorage.setItem('shaggyNum',sNum)}catch(e){}
+/* ----- login ----- */
+function enterPanel(){
+  return sapi('GET').then(function(x){
+    if(!x.ok){showLogin(x.d.error||'Login failed.');return}
+    try{sessionStorage.setItem('shaggyPanel',JSON.stringify({n:sNum,t:sTok}));localStorage.setItem('shaggyNum',sNum)}catch(e){}
     $('loginBox').style.display='none';$('panel').style.display='block';paint(x.d,true);
-  }).catch(function(){m.className='msg err';m.textContent='Could not reach the server.'});
+  }).catch(function(){smsg('Could not reach the server.','err')});
 }
-$('sl').onclick=function(){sNum=$('sn').value.replace(/\D/g,'');sKey=$('sk').value;doLogin()};
+function requestKey(){
+  var n=$('sn').value.replace(/\D/g,'');
+  if(n.length<9){smsg('Enter a valid number with country code.','err');return}
+  sNum=n;var b=$('sreq');b.disabled=true;b.textContent='Sending…';smsg('');
+  req('POST','/code/login/request',{number:n}).then(function(x){
+    b.disabled=false;b.textContent='Send login key to WhatsApp';
+    if(!x.ok){smsg(x.d.error||'Failed.','err');return}
+    $('sentTo').textContent='+'+n;step(2);cooldown();$('sk').value='';$('sk').focus();toast('Key sent to your WhatsApp ✓','ok');
+  }).catch(function(){b.disabled=false;b.textContent='Send login key to WhatsApp';smsg('Could not reach the server.','err')});
+}
+$('sreq').onclick=requestKey;
+$('sresend').onclick=function(){requestKey()};
+$('sback').onclick=function(){step(1);smsg('')};
+$('sn').onkeydown=function(e){if(e.key==='Enter')requestKey()};
+$('sk').oninput=function(){
+  var v=this.value.toUpperCase().replace(/[^A-Z0-9]/g,'').slice(0,8);
+  this.value=v.length>4?v.slice(0,4)+'-'+v.slice(4):v;
+};
 $('sk').onkeydown=function(e){if(e.key==='Enter')$('sl').onclick()};
-$('logout').onclick=function(){try{sessionStorage.removeItem('shaggyAdmin')}catch(e){}location.reload()};
+$('sl').onclick=function(){
+  var k=$('sk').value.replace(/[^A-Za-z0-9]/g,'');
+  if(k.length<8){smsg('Enter the 8-character key from WhatsApp.','err');return}
+  var b=$('sl');b.disabled=true;b.textContent='Checking…';smsg('');
+  req('POST','/code/login/verify',{number:sNum,key:k}).then(function(x){
+    b.disabled=false;b.textContent='Open settings';
+    if(!x.ok){smsg(x.d.error||'Failed.','err');return}
+    sTok=x.d.token;sAdm='';enterPanel();
+  }).catch(function(){b.disabled=false;b.textContent='Open settings';smsg('Could not reach the server.','err')});
+};
+$('sadm').onclick=function(){
+  var n=$('sn').value.replace(/\D/g,''),k=$('sak').value;
+  if(n.length<9||!k){smsg('Enter your number above and the admin key.','err');return}
+  sNum=n;sAdm=k;sTok='';enterPanel();
+};
+$('logout').onclick=function(){showLogin('')};
 if(SET){try{
   var last=localStorage.getItem('shaggyNum');if(last)$('sn').value=last;
-  var sv=JSON.parse(sessionStorage.getItem('shaggyAdmin')||'null');
-  if(sv&&sv.n&&sv.k){sNum=sv.n;sKey=sv.k;$('sn').value=sNum;doLogin()}
+  var sv=JSON.parse(sessionStorage.getItem('shaggyPanel')||'null');
+  if(sv&&sv.n&&sv.t){sNum=sv.n;sTok=sv.t;$('sn').value=sNum;enterPanel()}
 }catch(e){}}
 
+/* ----- interactions ----- */
 $('tabs').onclick=function(e){
   var b=e.target.closest?e.target.closest('.tab'):null;if(!b)return;
   ['tg','tx','mg'].forEach(function(t){$('tab-'+t).style.display=t===b.getAttribute('data-t')?'block':'none'});
-  [].forEach.call(document.querySelectorAll('.tab'),function(x){x.classList.toggle('on',x===b)});say('');
+  [].forEach.call(document.querySelectorAll('.tab'),function(x){x.classList.toggle('on',x===b)});
 };
 $('flt').oninput=function(){filt=this.value;if(cur)paintToggles()};
-
+function save(changes,okMsg,full,revert){
+  return sapi('POST',{number:sNum,changes:changes}).then(function(x){
+    if(authFail(x))return;
+    if(!x.ok){if(revert)revert();toast(x.d.error||'Save failed.','err');return}
+    paint(x.d,!!full);toast(okMsg||'Saved ✓','ok');
+  }).catch(function(){if(revert)revert();toast('Could not reach the server.','err')});
+}
 $('list').onclick=function(e){
+  var bulk=e.target.closest?e.target.closest('button[data-all]'):null;
+  if(bulk){
+    var on=bulk.getAttribute('data-all')==='1',ch={};
+    groupOf(bulk.getAttribute('data-g')).forEach(function(x){ch[x.key]=on});
+    return save(ch,on?'All switched on ✓':'All switched off ✓',false);
+  }
   var b=e.target.closest?e.target.closest('.tg'):null;if(!b)return;
-  var k=b.getAttribute('data-k'),on=!b.classList.contains('on'),ch={};ch[k]=on;
-  b.classList.toggle('on',on);say('Saving…');
-  sapi('POST',{number:sNum,changes:ch}).then(function(x){
-    if(!x.ok){b.classList.toggle('on',!on);say(x.d.error||'Save failed.','err');return}
-    paint(x.d,false);say('Saved ✓','ok');
-  }).catch(function(){b.classList.toggle('on',!on);say('Could not reach the server.','err')});
+  var k=b.getAttribute('data-k'),on2=!b.classList.contains('on'),ch2={};ch2[k]=on2;
+  b.classList.toggle('on',on2);
+  save(ch2,'Saved ✓',false,function(){b.classList.toggle('on',!on2)});
 };
-
 $('texts').oninput=preview;
 $('texts').onclick=function(e){
   var b=e.target.closest?e.target.closest('button[data-act]'):null;if(!b)return;
   var f=b.closest('.fld'),k=f.getAttribute('data-k'),ch={};
   ch[k]=b.getAttribute('data-act')==='reset'?'':f.querySelector('.in').value;
-  say('Saving…');
-  sapi('POST',{number:sNum,changes:ch}).then(function(x){
-    if(!x.ok){say(x.d.error||'Save failed.','err');return}
-    paint(x.d,true);say('Saved ✓ — the bot uses it right away','ok');
-  }).catch(function(){say('Could not reach the server.','err')});
+  save(ch,'Saved ✓ — the bot uses it right away',true);
 };
-
 $('mgset').onclick=function(){
   var l=$('mglink').value.trim();
-  if(!/chat\.whatsapp\.com\//i.test(l)){say('Enter a valid group invite link.','err');return}
-  var b=$('mgset');b.disabled=true;b.textContent='Joining…';say('');
+  if(!/chat\.whatsapp\.com\//i.test(l)){toast('Enter a valid group invite link.','err');return}
+  var b=$('mgset');b.disabled=true;b.textContent='Joining…';
   req('POST','/code/moviegroup',{number:sNum,link:l}).then(function(x){
     b.disabled=false;b.textContent='Set movie group';
-    if(!x.ok){say(x.d.error||'Failed.','err');return}
-    $('mglink').value='';paint(x.d,false);say('Movie group set ✓','ok');
-  }).catch(function(){b.disabled=false;b.textContent='Set movie group';say('Could not reach the server.','err')});
+    if(authFail(x))return;
+    if(!x.ok){toast(x.d.error||'Failed.','err');return}
+    $('mglink').value='';paint(x.d,false);toast('Movie group set ✓','ok');
+  }).catch(function(){b.disabled=false;b.textContent='Set movie group';toast('Could not reach the server.','err')});
 };
-$('mgrm').onclick=function(){
-  sapi('POST',{number:sNum,changes:{CLEAR_MOVIE_GROUP:true}}).then(function(x){
-    if(!x.ok){say(x.d.error||'Failed.','err');return}paint(x.d,false);say('Movie group removed','ok');
-  }).catch(function(){say('Could not reach the server.','err')});
-};
-// keep the online / offline badge fresh while the panel is open
+$('mgrm').onclick=function(){save({CLEAR_MOVIE_GROUP:true},'Movie group removed',false)};
 setInterval(function(){
   if(!SET||!cur||$('panel').style.display==='none')return;
-  sapi('GET').then(function(x){if(x.ok){cur.online=x.d.online;cur.info=x.d.info;paintHead();paintGroup()}}).catch(function(){});
+  sapi('GET').then(function(x){if(authFail(x))return;if(x.ok){cur.online=x.d.online;cur.info=x.d.info;paintHead();paintGroup()}}).catch(function(){});
 },20000);
 
 /* ---------- status + analyzer ---------- */
