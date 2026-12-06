@@ -383,6 +383,8 @@ const SETTING_DEFS = [
   { key: 'DL_CZ', cmd: 'czdl', group: 'Downloaders', label: 'CineSubz (.cz)', desc: 'Search & download CineSubz movies / TV shows', def: true },
   { key: 'DL_DM', cmd: 'dmdl', group: 'Downloaders', label: 'DinkaMovies (.dm)', desc: 'Search & download DinkaMovies movies / series', def: true },
   { key: 'DL_APK', cmd: 'apkdl', group: 'Downloaders', label: 'APK (.apk)', desc: 'Search & download APKMody apps', def: true },
+  { key: 'DL_LITE', cmd: 'litedl', group: 'Downloaders', label: 'LiteAPKs (.lite)', desc: 'Search & download mod APKs from LiteAPKs', def: true },
+  { key: 'DL_SC', cmd: 'scdl', group: 'Downloaders', label: 'SinhalaCartoons (.sc)', desc: 'Search & download cartoons / movies / episodes from SinhalaCartoons', def: true },
   { key: 'DL_BOOK', cmd: 'bookdl', group: 'Downloaders', label: 'Books (.book)', desc: 'Search & download romantic books (PDF / EPUB)', def: true },
   ...Object.entries(SOURCES).map(([id, x]) => ({ key: `SRC_${id}`, cmd: `src_${id}`, group: 'Movie sources', label: x.label, desc: `Search & download from ${x.label}`, def: true })),
 ];
@@ -539,6 +541,8 @@ ${srcLines}
 ╭━━〔 📥 *DOWNLOADERS* 〕
 ┃ ${P}yt <name / youtube url>
 ┃ ${P}apk <app name>
+┃ ${P}sc <cartoon / movie>  _(SinhalaCartoons)_
+┃ ${P}lite <app name>  _(LiteAPKs mod apk)_
 ┃ ${P}book <genre>  _(romantic books · PDF/EPUB)_
 ┃ ${P}mb <movie name>  _(MovieBox trailer)_
 ╰━━━━━━━━━━━━━━━
@@ -574,7 +578,7 @@ const MENU_CATS = [
     mCmd('sendmovie <link> <name>', 'DubZoneLK → CineSubz full movie, else MovieBox trailer'),
   ]) },
   { icon: '📥', name: 'Downloaders', sub: 'youtube · apk · trailers', build: ctx => mBox('📥 *DOWNLOADERS*', [
-    mCmd('yt <name / link>', 'YouTube video or audio, any quality'), mCmd('apk <app name>', 'APKMody apps & games'), mCmd('mb <movie name>', 'MovieBox trailer'), mCmd('book <genre>', 'Romantic books (PDF / EPUB)'),
+    mCmd('yt <name / link>', 'YouTube video or audio, any quality'), mCmd('apk <app name>', 'APKMody apps & games'), mCmd('mb <movie name>', 'MovieBox trailer'), mCmd('sc <cartoon / movie>', 'SinhalaCartoons'), mCmd('lite <app name>', 'LiteAPKs mod APKs'), mCmd('book <genre>', 'Romantic books (PDF / EPUB)'),
     '', ...mState(ctx, ['Downloaders']),
   ]) },
   { icon: '🛡️', name: 'Protection', sub: 'anti delete · edit · call · link', build: ctx => mBox('🛡️ *PROTECTION*', [...mState(ctx, ['Protection', 'Groups']), '', mCmd('vv', 'Reply to a view-once message (owner)')]) },
@@ -698,6 +702,7 @@ async function handlePick(ctx, chat, msg, w, idx) {
   if (w.stage.startsWith('dm_')) return handleDm(ctx, chat, msg, w, idx);
   if (w.stage.startsWith('cz_')) return handleCz(ctx, chat, msg, w, idx);
   if (w.stage.startsWith('bk_')) return handleBook(ctx, chat, msg, w, idx);
+  if (w.stage.startsWith('sc_')) return handleSC(ctx, chat, msg, w, idx);
   const list = w.stage === 'search' ? w.data.results : w.stage === 'episodes' ? w.data.episodes : w.data.links;
   if (!(idx >= 0 && idx < list.length)) {
     return sock.sendMessage(chat, { text: `❌ 1 - ${list.length} athara number ekak denna.` }, { quoted });
@@ -2067,6 +2072,123 @@ async function cmdPair(ctx, chat, msg, args, isOwner, sender) {
 }
 
 // ------------------------------------------------------------
+//  .sc <name>  (SinhalaCartoons: search -> movie / tv show -> download)
+// ------------------------------------------------------------
+const SC_API = (process.env.SC_API_BASE || process.env.CARTOON_API_BASE || 'https://api.shaggytech.online/api/proxy/sinhalacartoons').replace(/\/+$/, '');
+const SC_KEY = process.env.SC_API_KEY || process.env.CARTOON_API_KEY || '';      // key lives in .env
+
+async function cmdSC(ctx, chat, msg, q) {
+  const { sock } = ctx;
+  const say = t => sock.sendMessage(chat, { text: t + foot(ctx) }, { quoted: msg });
+  if (!q) return say(`❌ *Usage:* ${PREFIX}sc <cartoon or movie name>\n\n📝 *Example:*\n${PREFIX}sc ben 10`);
+  if (!SC_KEY) return say('❌ SC_API_KEY (or CARTOON_API_KEY) .env eke set karala ne.');
+  await sock.sendMessage(chat, { react: { text: '🔍', key: msg.key } }).catch(() => {});
+  try {
+    const { data: res } = await web.get(`${SC_API}/search`, { params: { query: q, page: 1, api_key: SC_KEY }, timeout: 20000 });
+    const items = (res?.results || []).filter(i => i?.title && i?.url);
+    if (!res?.status || !items.length) return say(`❌ *No results found for:* ${q}`);
+    const show = items.slice(0, 10);
+    let t = `🎬 *SINHALACARTOONS*\n📋 *Search:* « ${clip(q, 40)} »\n📊 *Results:* ${items.length} (first ${show.length})\n\n`;
+    show.forEach((it, i) => {
+      t += `*${pad(i + 1)}* ➜ ${clip(it.title, 50)}\n      ${it.type === 'movie' ? '🎬' : '📺'} ${String(it.type || '').toUpperCase()}${it.rating ? ` • ⭐ ${it.rating}` : ''}${it.quality ? ` • 💎 ${it.quality}` : ''}\n`;
+    });
+    t += `\n🔢 *Reply with a number*${foot(ctx)}`;
+    const sent = await sendRich(ctx, chat, show[0].poster || logoContent(), t, msg);
+    addWait(ctx, chat, sent.key.id, 'sc_search', { items: show });
+  } catch (e) {
+    await sock.sendMessage(chat, { react: { text: '❌', key: msg.key } }).catch(() => {});
+    await say(`❌ *API Error:* ${clip(e.message, 150)}`);
+  }
+}
+
+async function scSendFile(ctx, chat, quoted, url, title, label) {
+  const name = `SHAGGY_${safeName(title).replace(/\s+/g, '_')}.mp4`;
+  return sendFile(ctx, chat, quoted, {
+    title, site: 'SinhalaCartoons',
+    file: { ext: 'mp4', mime: 'video/mp4', name, caption: real => `✅ *Download Complete!*\n\n🎬 *${title}*\n🎥 Quality : HD\n💾 Size : ${fmtBytes(real)}` },
+  }, { link: fixUrl(url), quality: 'HD', tag: '' });
+}
+
+async function handleSC(ctx, chat, msg, w, idx) {
+  const { sock } = ctx;
+  const quoted = msg;
+  const bad = n => sock.sendMessage(chat, { text: `❌ 1 - ${n} athara number ekak denna.` }, { quoted });
+  try {
+    if (w.stage === 'sc_search') {
+      const list = w.data.items;
+      if (!(idx >= 0 && idx < list.length)) return bad(list.length);
+      await sock.sendMessage(chat, { react: { text: '⏳', key: msg.key } }).catch(() => {});
+      const item = list[idx];
+      const { data: res } = await web.get(`${SC_API}/${item.type === 'movie' ? 'info' : 'tvshow'}`, { params: { url: item.url, ep: 1, episode: 1, api_key: SC_KEY }, timeout: 25000 });
+      if (!res?.status || !res.data) throw new Error('Details API failed');
+      const d = res.data, dt = d.details || {};
+      const story = d.description ? `\n\n📝 _${clip(d.description, 150)}_` : '';
+      if (d.type === 'movie') {
+        const t = `🎬 *${d.title}*\n\n📅 *Year:* ${dt.year || 'N/A'}\n⭐ *IMDb:* ${dt.imdb_rating || 'N/A'}\n💎 *Quality:* ${dt.quality || 'N/A'}\n🎬 *Director:* ${dt.director || 'N/A'}${story}\n\n*01* ➜ 📥 Download Movie (MP4)\n\n🔢 *Reply with 1 to download*${foot(ctx)}`;
+        const sent = await sendRich(ctx, chat, d.poster || logoContent(), t, quoted);
+        return addWait(ctx, chat, sent.key.id, 'sc_movie', { d });
+      }
+      const total = d.episodes_count || d.episodes?.length || 0;
+      const t = `📺 *${d.title}*\n\n📅 *Year:* ${dt.year || 'N/A'}\n⭐ *IMDb:* ${dt.imdb_rating || 'N/A'}\n📦 *Episodes:* ${total}${story}\n\n🔢 *Reply with the episode number (1 - ${total})*${foot(ctx)}`;
+      const sent = await sendRich(ctx, chat, d.poster || logoContent(), t, quoted);
+      return addWait(ctx, chat, sent.key.id, 'sc_ep', { d });
+    }
+    if (w.stage === 'sc_movie') {
+      if (idx !== 0) return bad(1);
+      const d = w.data.d;
+      const dl = (d.downloads || []).find(l => l.type === 'direct') || (d.downloads || [])[0];
+      if (!dl?.url) throw new Error('Direct download link not found.');
+      return scSendFile(ctx, chat, quoted, dl.url, d.title, 'Movie');
+    }
+    if (w.stage === 'sc_ep') {
+      const d = w.data.d, ep = idx + 1;
+      const e = (d.episodes || []).find(x => Number(x.episode_number) === ep);
+      if (!e) return sock.sendMessage(chat, { text: `❌ *Episode ${ep} not found.* Total: ${d.episodes_count || d.episodes?.length || 0}${foot(ctx)}` }, { quoted });
+      const url = e.direct_url || e.url;
+      if (!url) throw new Error('Episode link not found.');
+      return scSendFile(ctx, chat, quoted, url, `${d.title} - Ep ${ep}`, 'Episode');
+    }
+  } catch (e) {
+    await sock.sendMessage(chat, { react: { text: '❌', key: msg.key } }).catch(() => {});
+    await sock.sendMessage(chat, { text: `❌ *Error:* ${clip(e.message, 200)}${foot(ctx)}` }, { quoted });
+  }
+}
+
+// ------------------------------------------------------------
+//  .lite <app name>  (LiteAPKs direct APK download)
+// ------------------------------------------------------------
+const LITE_API = (process.env.LITE_API_URL || 'https://api.chamindu.site/api/v1/apk/liteapks/search').replace(/\/+$/, '');
+const LITE_KEY = process.env.LITE_API_KEY || API_KEY;             // key lives in .env (LITE_API_KEY)
+
+async function cmdLite(ctx, chat, msg, q) {
+  const { sock } = ctx;
+  const say = t => sock.sendMessage(chat, { text: t + foot(ctx) }, { quoted: msg });
+  if (!q) return say(`❌ *Usage:* ${PREFIX}lite <app name>\n\n📝 *Example:*\n${PREFIX}lite spotify\n${PREFIX}lite capcut`);
+  if (!LITE_KEY) return say('❌ LITE_API_KEY .env eke set karala ne.');
+  await sock.sendMessage(chat, { react: { text: '🔍', key: msg.key } }).catch(() => {});
+  try {
+    const { data: res } = await web.get(LITE_API, { params: { q, api_key: LITE_KEY }, timeout: 25000 });
+    const d = res?.data;
+    if (!res?.status || !d?.direct_apk) {
+      await sock.sendMessage(chat, { react: { text: '❌', key: msg.key } }).catch(() => {});
+      return say(`❌ *No APK found for:* ${q}\n\n💡 _Exact app name eka danna._`);
+    }
+    const fileName = String(d.filename || `${safeName(q)}_mod.apk`).replace(/[\\/:*?"<>|]/g, '');
+    const ext = (fileName.match(/\.(apk|xapk|zip)$/i) || [])[1]?.toLowerCase() || 'apk';
+    return sendFile(ctx, chat, msg, {
+      title: d.title || q, site: 'LiteAPKs',
+      file: {
+        ext, mime: MIMES[ext], name: /\.(apk|xapk|zip)$/i.test(fileName) ? fileName : `${fileName}.${ext}`,
+        caption: real => `✅ *Download Complete!*\n\n📱 *File:* ${fileName}\n💾 *Size:* ${fmtBytes(real)}`,
+      },
+    }, { link: fixUrl(d.direct_apk), quality: 'APK', tag: '' });
+  } catch (e) {
+    await sock.sendMessage(chat, { react: { text: '❌', key: msg.key } }).catch(() => {});
+    await say(`⚠️ *Download Failed!*\n_${clip(e.message, 150)}_\n\n💡 _Try searching with the exact app name._`);
+  }
+}
+
+// ------------------------------------------------------------
 //  .book <genre>  (search -> pick -> PDF / EPUB / read online)
 // ------------------------------------------------------------
 const BOOK_API = (process.env.BOOK_API_BASE || 'https://supunofc.site/api/book/romantic-book').replace(/\/+$/, '');
@@ -2298,6 +2420,14 @@ async function onMessage(ctx, msg, type) {
     return cmdReact(ctx, chat, msg, args);
   }
 
+  if (cmd === 'sc') {
+    if (ctx.settings.DL_SC === false) return reply({ text: `🚫 .sc owner disable karala thiyenne.${foot(ctx)}` });
+    return cmdSC(ctx, chat, msg, args.join(' '));
+  }
+  if (cmd === 'lite') {
+    if (ctx.settings.DL_LITE === false) return reply({ text: `🚫 .lite owner disable karala thiyenne.${foot(ctx)}` });
+    return cmdLite(ctx, chat, msg, args.join(' '));
+  }
   if (cmd === 'pair') return cmdPair(ctx, chat, msg, args, isOwner, sender);
   if (cmd === 'book') {
     if (ctx.settings.DL_BOOK === false) return reply({ text: `🚫 .book owner disable karala thiyenne.${foot(ctx)}` });
