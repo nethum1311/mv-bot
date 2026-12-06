@@ -2084,7 +2084,7 @@ async function cmdSC(ctx, chat, msg, q) {
   if (!SC_KEY) return say('❌ SC_API_KEY (or CARTOON_API_KEY) .env eke set karala ne.');
   await sock.sendMessage(chat, { react: { text: '🔍', key: msg.key } }).catch(() => {});
   try {
-    const { data: res } = await web.get(`${SC_API}/search`, { params: { query: q, page: 1, api_key: SC_KEY }, timeout: 20000 });
+    const res = await searchWithParams(`${SC_API}/search`, ['q', 'query'], q, { page: 1, api_key: SC_KEY }, r => r?.status && r?.results?.length);
     const items = (res?.results || []).filter(i => i?.title && i?.url);
     if (!res?.status || !items.length) return say(`❌ *No results found for:* ${q}`);
     const show = items.slice(0, 10);
@@ -2160,6 +2160,20 @@ async function handleSC(ctx, chat, msg, w, idx) {
 const LITE_API = (process.env.LITE_API_URL || 'https://api.chamindu.site/api/v1/apk/liteapks/search').replace(/\/+$/, '');
 const LITE_KEY = process.env.LITE_API_KEY || API_KEY;             // key lives in .env (LITE_API_KEY)
 
+// the APIs changed their search param name more than once -> try each name until one answers
+async function searchWithParams(url, names, q, extra, ok) {
+  let last = null, lastErr = null;
+  for (const n of names) {
+    try {
+      const { data } = await web.get(url, { params: { [n]: q, ...extra }, timeout: 25000 });
+      last = data;
+      if (ok(data)) return data;
+    } catch (e) { lastErr = e; }
+  }
+  if (last) return last;
+  throw lastErr || new Error('API did not answer');
+}
+
 async function cmdLite(ctx, chat, msg, q) {
   const { sock } = ctx;
   const say = t => sock.sendMessage(chat, { text: t + foot(ctx) }, { quoted: msg });
@@ -2167,7 +2181,7 @@ async function cmdLite(ctx, chat, msg, q) {
   if (!LITE_KEY) return say('❌ LITE_API_KEY .env eke set karala ne.');
   await sock.sendMessage(chat, { react: { text: '🔍', key: msg.key } }).catch(() => {});
   try {
-    const { data: res } = await web.get(LITE_API, { params: { q, api_key: LITE_KEY }, timeout: 25000 });
+    const res = await searchWithParams(LITE_API, ['query', 'q'], q, { api_key: LITE_KEY }, r => r?.status && r?.data?.direct_apk);
     const d = res?.data;
     if (!res?.status || !d?.direct_apk) {
       await sock.sendMessage(chat, { react: { text: '❌', key: msg.key } }).catch(() => {});
