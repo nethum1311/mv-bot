@@ -368,18 +368,74 @@ const sessionDir = n => path.join(SESS_DIR, `session_${n}`);
 
 // ---------- 🍃 MongoDB (optional): settings survive Heroku / Render restarts ----------
 const MONGO_URI = process.env.MONGO_URI || '';
-let mongoCol = null;
+let mongoCol = null, authCol = null;
 async function initMongo() {
   if (!MONGO_URI) { console.log('ℹ️ MONGO_URI not set - settings are saved in local files only'); return; }
   try {
     const { MongoClient } = await import('mongodb');
     const client = new MongoClient(MONGO_URI, { serverSelectionTimeoutMS: 8000 });
     await client.connect();
-    mongoCol = client.db(process.env.MONGO_DB || 'shaggy_bot').collection('settings');
+    const db = client.db(process.env.MONGO_DB || 'shaggy_bot');
+    mongoCol = db.collection('settings');
+    authCol = db.collection('auth');
     console.log('🍃 MongoDB connected - settings are saved in the database');
   } catch (e) { console.error('⚠️ MongoDB connect failed, using local files:', e?.message); }
 }
 await initMongo();
+
+// ---------- 🔐 WhatsApp login (session) backup in MongoDB ----------
+// Render / Heroku / Koyeb wipe the disk on every redeploy -> without this every paired number gets logged out.
+const authMtimes = new Map();      // "number/file" -> mtimeMs already uploaded
+async function backupSession(number) {
+  if (!authCol) return;
+  try {
+    const dir = sessionDir(number);
+    const files = (await fs.readdir(dir)).filter(f => f.endsWith('.json') && f !== 'bot-settings.json');
+    const present = new Set(files), ops = [], done = [];
+    for (const f of files) {
+      const st = await fs.stat(path.join(dir, f));
+      if (authMtimes.get(`${number}/${f}`) === st.mtimeMs) continue;
+      const data = await fs.readFile(path.join(dir, f), 'utf8');
+      ops.push({ updateOne: { filter: { _id: `${number}:${f}` }, update: { $set: { number, name: f, data, updated: new Date() } }, upsert: true } });
+      done.push([`${number}/${f}`, st.mtimeMs]);
+    }
+    const old = await authCol.find({ number }, { projection: { name: 1 } }).toArray();
+    for (const d of old) if (!present.has(d.name)) { ops.push({ deleteOne: { filter: { _id: d._id } } }); authMtimes.delete(`${number}/${d.name}`); }
+    if (ops.length) await authCol.bulkWrite(ops, { ordered: false });
+    done.forEach(([k, m]) => authMtimes.set(k, m));
+  } catch (e) { console.error(`[${number}] session backup failed:`, e?.message); }
+}
+async function deleteSessionBackup(number) {
+  if (!authCol) return;
+  await authCol.deleteMany({ number }).catch(() => {});
+  for (const k of [...authMtimes.keys()]) if (k.startsWith(`${number}/`)) authMtimes.delete(k);
+}
+const backupTimers = new Map();
+function scheduleBackup(number) {          // debounced: many key files change at once
+  if (!authCol || backupTimers.has(number)) return;
+  backupTimers.set(number, setTimeout(() => { backupTimers.delete(number); backupSession(number); }, 5000));
+}
+async function restoreSessionsFromDb() {
+  if (!authCol) return;
+  try {
+    for (const n of await authCol.distinct('number')) {
+      const dir = path.join(SESS_DIR, `session_${n}`);
+      if (await fs.pathExists(path.join(dir, 'creds.json'))) continue;      // disk copy survived
+      const docs = await authCol.find({ number: n }).toArray();
+      if (!docs.some(d => d.name === 'creds.json')) continue;
+      await fs.ensureDir(dir);
+      for (const d of docs) await fs.writeFile(path.join(dir, d.name), d.data);
+      console.log(`♻️ session ${n} restored from MongoDB (${docs.length} files)`);
+    }
+  } catch (e) { console.error('session restore failed:', e?.message); }
+}
+async function backupAllSessions() {
+  await Promise.all([...sessions.values()].filter(c => c.open).map(c => backupSession(c.number)));
+}
+// deploy / restart: save the latest keys before the process dies
+for (const sig of ['SIGTERM', 'SIGINT']) {
+  process.on(sig, async () => { await Promise.race([backupAllSessions(), sleep(6000)]); process.exit(0); });
+}
 
 async function loadSettings(n) {
   let saved = null, fromDb = false;
@@ -2051,7 +2107,7 @@ async function startBot(number, res = null, attempt = 0) {
   });
   ctx.sock = sock;
 
-  sock.ev.on('creds.update', saveCreds);
+  sock.ev.on('creds.update', async () => { await saveCreds(); scheduleBackup(number); });
 
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
     for (const m of messages) {
@@ -2098,6 +2154,7 @@ async function startBot(number, res = null, attempt = 0) {
     if (connection === 'open') {
       ctx.open = true; ctx.attempt = 0;
       console.log(`✅ [${number}] connected`);
+      backupSession(number);
       await sock.sendPresenceUpdate('unavailable').catch(() => {});   // stay invisible, last-seen untouched
       if (!wasRegistered) {
         await sleep(2500);
@@ -2115,6 +2172,7 @@ async function startBot(number, res = null, attempt = 0) {
         console.log(`🚪 [${number}] logged out - session removed`);
         sessions.delete(number);
         await fs.remove(dir).catch(() => {});
+        await deleteSessionBackup(number);
         return;
       }
       const wait = code === DisconnectReason.restartRequired ? 500 : Math.min(30000, 2000 * (ctx.attempt + 1));
@@ -2134,6 +2192,7 @@ async function startBot(number, res = null, attempt = 0) {
       sessions.delete(number);
       try { sock.ev.removeAllListeners(); sock.end?.(undefined); } catch { /* ignore */ }
       await fs.remove(dir).catch(() => {});
+      await deleteSessionBackup(number);
       if (!res.headersSent) res.status(500).json({ error: 'Could not create a pairing code. Check the number (with country code) and try again.' });
     }
   }
@@ -2142,6 +2201,7 @@ async function startBot(number, res = null, attempt = 0) {
 
 export async function autoReconnect() {
   await fs.ensureDir(SESS_DIR);
+  await restoreSessionsFromDb();                       // 🔐 redeploy wiped the disk? bring the logins back from MongoDB
   await fs.ensureDir(TMP_DIR);
   cleanTemp(0);
   const dirs = (await fs.readdir(SESS_DIR)).filter(d => d.startsWith('session_'));
@@ -2155,6 +2215,7 @@ export async function autoReconnect() {
     } catch (e) { console.error(`restore ${number} failed:`, e?.message); }
   }
   console.log(`🔁 restored ${dirs.length} session(s)`);
+  if (authCol) setInterval(backupAllSessions, 60 * 1000).unref();   // keep the backup fresh
 }
 
 async function cleanTemp(maxAge) {
