@@ -2160,18 +2160,11 @@ async function handleSC(ctx, chat, msg, w, idx) {
 const LITE_API = (process.env.LITE_API_URL || 'https://api.chamindu.site/api/v1/apk/liteapks/search').replace(/\/+$/, '');
 const LITE_KEY = process.env.LITE_API_KEY || API_KEY;             // key lives in .env (LITE_API_KEY)
 
-// the APIs changed their search param name more than once -> try each name until one answers
+// the APIs changed their search param name more than once -> send every name at once (+ browser User-Agent)
 async function searchWithParams(url, names, q, extra, ok) {
-  let last = null, lastErr = null;
-  for (const n of names) {
-    try {
-      const { data } = await web.get(url, { params: { [n]: q, ...extra }, timeout: 25000 });
-      last = data;
-      if (ok(data)) return data;
-    } catch (e) { lastErr = e; }
-  }
-  if (last) return last;
-  throw lastErr || new Error('API did not answer');
+  const params = { ...Object.fromEntries(names.map(n => [n, q])), ...extra };
+  const { data } = await web.get(url, { params, headers: { 'User-Agent': 'Mozilla/5.0' }, timeout: 25000 });
+  return data;
 }
 
 async function cmdLite(ctx, chat, msg, q) {
