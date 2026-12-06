@@ -75,6 +75,7 @@ const MAX_BYTES = 1.95 * 1024 * 1024 * 1024;     // WhatsApp document limit (~2G
 const PART_SIZE = 8 * 1024 * 1024;               // parallel download chunk
 const MAX_PARTS = 16;                            // up to 16 simultaneous connections
 const WAIT_TTL = 10 * 60 * 1000;
+const SEASON_EP_STAGES = new Set(['cz_ep', 'dm_ep']);   // these replies may be "season episode" (e.g. 2 5)
 
 const logger = pino({ level: 'silent' });
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36';
@@ -164,7 +165,7 @@ const MEDIA_KEYS = ['imageMessage', 'videoMessage', 'audioMessage', 'documentMes
 //  Movie sources (uses the same API paths as the original bot)
 // ------------------------------------------------------------
 const SOURCES = {
-  cinesubz:   { label: 'CineSubz',   p: 'movie/cinesubz',    cmds: ['cinesubz', 'cz'] },
+  cinesubz:   { label: 'CineSubz',   p: 'movie/cinesubz',    cmds: ['cinesubz', 'cs'] },
   sinhalasub: { label: 'SinhalaSub', p: 'movie/sinhalasub',  cmds: ['sinhalasub', 'ss'] },
   thenkiri:   { label: 'Thenkiri',   p: 'movie/thenkiri',    cmds: ['thenkiri', 'tk'] },
   moviesublk: { label: 'MovieSubLK', p: 'movie/moviesublk',  cmds: ['moviesublk', 'msub'] },
@@ -322,6 +323,8 @@ const SETTING_DEFS = [
   { key: 'PRIVATE_MODE', cmd: 'privatemode', group: 'Mode', label: 'Private Mode', desc: 'Only the owner can use the bot', def: false },
   { key: 'DL_YT', cmd: 'ytdl', group: 'Downloaders', label: 'YouTube (.yt)', desc: 'Search & download YouTube video / audio', def: true },
   { key: 'DL_MB', cmd: 'mbdl', group: 'Downloaders', label: 'MovieBox (.mb)', desc: 'Search MovieBox and get the trailer', def: true },
+  { key: 'DL_CZ', cmd: 'czdl', group: 'Downloaders', label: 'CineSubz (.cz)', desc: 'Search & download CineSubz movies / TV shows', def: true },
+  { key: 'DL_DM', cmd: 'dmdl', group: 'Downloaders', label: 'DinkaMovies (.dm)', desc: 'Search & download DinkaMovies movies / series', def: true },
   { key: 'DL_APK', cmd: 'apkdl', group: 'Downloaders', label: 'APK (.apk)', desc: 'Search & download APKMody apps', def: true },
   ...Object.entries(SOURCES).map(([id, x]) => ({ key: `SRC_${id}`, cmd: `src_${id}`, group: 'Movie sources', label: x.label, desc: `Search & download from ${x.label}`, def: true })),
 ];
@@ -412,9 +415,11 @@ function menuText(ctx) {
 ┃ ${P}m <name>
 ${srcLines}
 ┃ ${P}dz <name>  _(DubZoneLK)_
+┃ ${P}cz <name>  _(CineSubz · movies + TV)_
+┃ ${P}dm <name>  _(DinkaMovies)_
 ┃ ${P}moviesend <group link>  _(owner · movie group set)_
 ┃ ${P}send <name>  _(owner · movie group ekata)_
-┃ ${P}sendmovie <group link> <name>  _(owner · DZ → trailer)_
+┃ ${P}sendmovie <group link> <name>  _(owner · DZ → CineSubz → trailer)_
 ╰━━━━━━━━━━━━━━━
 
 ╭━━〔 📥 *DOWNLOADERS* 〕
@@ -448,9 +453,9 @@ const mState = (ctx, groups) => SETTING_DEFS.filter(d => groups.includes(d.group
 const MENU_CATS = [
   { icon: '🎥', name: 'Movies & TV', sub: 'search · send · movie group', build: ctx => mBox('🎥 *MOVIES & TV*', [
     mCmd('movie <name>', 'Search every source at once'), mCmd('m <name>', 'Short for .movie'), '',
-    '*Single source*', ...Object.values(SOURCES).map(x => `➤ *${PREFIX}${x.cmds[1]}* <name>  _${x.label}_`), mCmd('dz <name>', 'DubZoneLK (movies + series)'), '',
+    '*Single source*', ...Object.values(SOURCES).map(x => `➤ *${PREFIX}${x.cmds[1]}* <name>  _${x.label}_`), mCmd('dz <name>', 'DubZoneLK (movies + series)'), mCmd('cz <name>', 'CineSubz (movies + TV, season & episode)'), mCmd('dm <name>', 'DinkaMovies (movies + series)'), '',
     '*Owner · movie group*', mCmd('moviesend <group link>', 'Set your movie group'), mCmd('send <name>', 'Poster post + file straight to the group'),
-    mCmd('sendmovie <link> <name>', 'DubZoneLK full movie, else MovieBox trailer'),
+    mCmd('sendmovie <link> <name>', 'DubZoneLK → CineSubz full movie, else MovieBox trailer'),
   ]) },
   { icon: '📥', name: 'Downloaders', sub: 'youtube · apk · trailers', build: ctx => mBox('📥 *DOWNLOADERS*', [
     mCmd('yt <name / link>', 'YouTube video or audio, any quality'), mCmd('apk <app name>', 'APKMody apps & games'), mCmd('mb <movie name>', 'MovieBox trailer'),
@@ -574,6 +579,8 @@ async function handlePick(ctx, chat, msg, w, idx) {
   if (w.stage.startsWith('yt_')) return handleYt(ctx, chat, msg, w, idx);
   if (w.stage.startsWith('mb_')) return handleMb(ctx, chat, msg, w, idx);
   if (w.stage.startsWith('apk_')) return handleApk(ctx, chat, msg, w, idx);
+  if (w.stage.startsWith('dm_')) return handleDm(ctx, chat, msg, w, idx);
+  if (w.stage.startsWith('cz_')) return handleCz(ctx, chat, msg, w, idx);
   const list = w.stage === 'search' ? w.data.results : w.stage === 'episodes' ? w.data.episodes : w.data.links;
   if (!(idx >= 0 && idx < list.length)) {
     return sock.sendMessage(chat, { text: `❌ 1 - ${list.length} athara number ekak denna.` }, { quoted });
@@ -984,40 +991,82 @@ ${newText}${foot(ctx)}`,
   }
 }
 
+// ------------------------------------------------------------
+//  Auto status view + like
+//  - handled one by one in a queue (human-like gaps, no burst of reactions = lower ban risk)
+//  - view works for anything WhatsApp still shows (24h); like only for fresh ones (backlog after a reconnect is only viewed)
+//  - every step is retried with the other jid form (@lid <-> phone number) and logged, so a failure is visible in the console
+// ------------------------------------------------------------
+const STATUS_VIEW_MAX_AGE = 24 * 3600;   // seconds
+const STATUS_LIKE_MAX_AGE = 2 * 3600;    // seconds
+
 async function onStatus(ctx, msg) {
   if (msg.key.fromMe || !msg.message) return;
-  const { sock, settings } = ctx;
-  if (!settings.STATUS_VIEW && !settings.STATUS_LIKE) return;
-  // reactions / protocol events on statuses are not new statuses
+  if (!ctx.settings.STATUS_VIEW && !ctx.settings.STATUS_LIKE) return;
+
+  // reactions / revokes / bare sender-key events are not new statuses
   const inner = unwrap(msg.message);
-  if (inner.protocolMessage || inner.reactionMessage || inner.senderKeyDistributionMessage && Object.keys(inner).length === 1) return;
+  if (inner.protocolMessage || inner.reactionMessage) return;
+  const kinds = Object.keys(inner).filter(k => k !== 'messageContextInfo');
+  if (!kinds.length || kinds.every(k => k === 'senderKeyDistributionMessage')) return;
 
-  // dedupe (the same status can arrive twice) + skip old backlog after a reconnect
-  if (ctx.statusSeen.has(msg.key.id)) return;
-  ctx.statusSeen.add(msg.key.id);
+  const id = msg.key.id;
+  const poster = msg.key.participant || msg.participant;       // can be a @lid id
+  if (!id || !poster) return;
+  const posterAlt = msg.key.participantAlt || msg.participantAlt || '';   // phone-number jid when poster is a @lid
+
+  // the same status can arrive twice
+  if (ctx.statusSeen.has(id)) return;
+  ctx.statusSeen.add(id);
   if (ctx.statusSeen.size > 1000) ctx.statusSeen.delete(ctx.statusSeen.values().next().value);
+
   const ts = Number(msg.messageTimestamp?.low ?? msg.messageTimestamp ?? 0);
-  if (ts && Date.now() / 1000 - ts > 15 * 60) return;
+  const age = ts ? Date.now() / 1000 - ts : 0;
+  if (age > STATUS_VIEW_MAX_AGE) return;
+  const fresh = age <= STATUS_LIKE_MAX_AGE;
 
-  // poster can be a @lid id; the phone-number jid (participantAlt) is what statusJidList needs
-  const poster = msg.key.participant || msg.participant;
-  const posterPn = msg.key.participantAlt || poster;
-  if (!poster) return;
-  const own = jidNormalizedUser(sock.user.id);
+  // one status at a time per bot number
+  ctx.statusQ = (ctx.statusQ || Promise.resolve()).then(() => processStatus(ctx, { id, poster, posterAlt, fresh })).catch(e => console.error(`[${ctx.number}] status error:`, e?.message));
+}
 
-  if (settings.STATUS_VIEW) {
-    await sleep(500 + Math.random() * 1500);
-    await sock.readMessages([{ remoteJid: 'status@broadcast', id: msg.key.id, participant: poster, fromMe: false }])
-      .catch(e => console.error(`[${ctx.number}] status view failed:`, e?.message));
+async function processStatus(ctx, { id, poster, posterAlt, fresh }) {
+  const { sock } = ctx;
+  if (!sock || !ctx.open) return;
+  const who = numOf(posterAlt || poster);
+  const baseKey = { remoteJid: 'status@broadcast', id, participant: poster, fromMe: false };
+
+  // 👁️ VIEW
+  if (ctx.settings.STATUS_VIEW) {
+    await sleep(800 + Math.random() * 1500);
+    const keys = [baseKey];
+    if (posterAlt && posterAlt !== poster) keys.push({ ...baseKey, participant: posterAlt });
+    let viewed = false, err = '';
+    for (const k of keys) {
+      try { await sock.readMessages([k]); viewed = true; break; } catch (e) { err = e?.message || String(e); }
+    }
+    if (!viewed) {          // last resort: send the "read" receipt by hand
+      try { await sock.sendReceipt('status@broadcast', poster, [id], 'read'); viewed = true; } catch (e) { err = e?.message || err; }
+    }
+    console.log(`[${ctx.number}] ${viewed ? '👁️ status viewed' : '⚠️ status view FAILED'} (${who})${viewed ? '' : ` - ${err}`}`);
   }
-  if (settings.STATUS_LIKE) {
+
+  // ❤️ LIKE
+  if (ctx.settings.STATUS_LIKE && fresh) {
     await sleep(1000 + Math.random() * 2000);
     const pool = statusEmojis(ctx);
     const emoji = pool[Math.floor(Math.random() * pool.length)];
-    await sock.sendMessage('status@broadcast',
-      { react: { text: emoji, key: { remoteJid: 'status@broadcast', id: msg.key.id, participant: poster, fromMe: false } } },
-      { statusJidList: [...new Set([poster, posterPn, own].filter(Boolean))] })
-      .catch(e => console.error(`[${ctx.number}] status like failed:`, e?.message));
+    const own = jidNormalizedUser(sock.user.id);
+    const ownLid = sock.user?.lid ? jidNormalizedUser(sock.user.lid) : '';
+    const uniq = a => [...new Set(a.filter(Boolean))];
+    // phone-number jids first (what the server wants), then the raw ones, then everything
+    const lists = [uniq([posterAlt, own]), uniq([poster, own]), uniq([poster, posterAlt, own, ownLid])]
+      .filter((l, i, all) => all.findIndex(x => x.join() === l.join()) === i);
+    let liked = false, err = '';
+    for (const statusJidList of lists) {
+      try { await sock.sendMessage('status@broadcast', { react: { text: emoji, key: baseKey } }, { statusJidList }); liked = true; break; }
+      catch (e) { err = e?.message || String(e); }
+    }
+    console.log(`[${ctx.number}] ${liked ? `${emoji} status liked` : '⚠️ status like FAILED'} (${who})${liked ? '' : ` - ${err}`}`);
   }
 }
 
@@ -1301,7 +1350,7 @@ async function handleMb(ctx, chat, msg, w, idx) {
   }
 }
 
-// .sendmovie <group link> <movie name>  ->  DubZoneLK full movie first, MovieBox trailer if DZ has none
+// .sendmovie <group link> <movie name>  ->  DubZoneLK full movie, then CineSubz full movie, MovieBox trailer last
 async function cmdSendMovie(ctx, chat, msg, args) {
   const { sock } = ctx;
   const say = t => sock.sendMessage(chat, { text: t + foot(ctx) }, { quoted: msg });
@@ -1314,7 +1363,7 @@ async function cmdSendMovie(ctx, chat, msg, args) {
   let dest;
   try { dest = await resolveMovieGroup(ctx, code); }
   catch (e) { await sock.sendMessage(chat, { react: { text: '❌', key: msg.key } }).catch(() => {}); return say(`❌ ${e.message}\n\n💡 _Bot eka adala group ekata join wela inna oni._`); }
-  await say(`🔍 *Searching "${clip(name, 40)}"...*\n_Checking DubZoneLK & MovieBox_\n📤 ${dest.name}`);
+  await say(`🔍 *Searching "${clip(name, 40)}"...*\n_Checking DubZoneLK, CineSubz & MovieBox_\n📤 ${dest.name}`);
 
   // 1) DubZoneLK - full movie (direct links only)
   if (DZ_KEY) {
@@ -1336,19 +1385,318 @@ async function cmdSendMovie(ctx, chat, msg, args) {
     } catch (e) { console.log(`[${ctx.number}] sendmovie DZ failed:`, e.message); }
   }
 
-  // 2) MovieBox - trailer fallback
+  // 2) CineSubz - full movie (best of 720p / 1080p / 480p)
+  if (LK_KEY) {
+    try {
+      const cz = await czForSendMovie(name);
+      if (cz) {
+        await say(`📥 *Found full movie on CineSubz!*\n🎞️ ${cz.dl.quality}${cz.dl.size ? ` • ${cz.dl.size}` : ''}`);
+        return sendFile(ctx, chat, msg, cz.meta, cz.dl, dest);
+      }
+    } catch (e) { console.log(`[${ctx.number}] sendmovie CineSubz failed:`, e.message); }
+  }
+
+  // 3) MovieBox - trailer fallback
   if (MB_KEY) {
     try {
       const item = (await mbSearch(name))[0];
       const tr = item && await mbTrailer(item);
       if (tr) {
-        await say('📥 *DZ eke naha. MovieBox eke hambuna - Trailer eka yawanawa...*');
+        await say('📥 *DZ / CineSubz eke naha. MovieBox eke hambuna - Trailer eka yawanawa...*');
         return sendFile(ctx, chat, msg, mbMeta(item, tr.details), { link: tr.url, quality: 'Trailer', tag: '' }, dest);
       }
     } catch (e) { console.log(`[${ctx.number}] sendmovie MovieBox failed:`, e.message); }
   }
   await sock.sendMessage(chat, { react: { text: '❌', key: msg.key } }).catch(() => {});
   return say(`❌ *"${clip(name, 40)}" kisima database ekakath hamu unee naha, nathnam download links naha.*`);
+}
+
+// ------------------------------------------------------------
+//  Laksidu sources:  .dm DinkaMovies  +  .cz CineSubz   (same API + key as .dz)
+//  Key: LAKSIDU_API_KEY in .env  (falls back to DZ_API_KEY - it is the same laksidu key)
+// ------------------------------------------------------------
+const LK_API = (process.env.LAKSIDU_API_BASE || 'https://api.laksidu.site').replace(/\/+$/, '');
+const LK_KEY = process.env.LAKSIDU_API_KEY || DZ_KEY;
+const lkGet = async (p, params, timeout = 25000) => {
+  if (!LK_KEY) throw new Error('LAKSIDU_API_KEY (or DZ_API_KEY) .env eke set karala ne.');
+  const r = await web.get(`${LK_API}/${p}`, { params: { ...params, api_key: LK_KEY }, timeout });
+  if (!r.data?.status) throw new Error(clip(r.data?.message || r.data?.error || 'API failed', 120));
+  return r.data;
+};
+const GD_RE = /(?:drive|docs)\.google\.com/i;
+const numsOf = text => String(text || '').split(/\s+/).map(Number).filter(n => Number.isInteger(n) && n > 0);
+
+// Google Drive page link -> direct link (laksidu google-drive/direct2). Falls back to fixUrl()'s drive link.
+async function lkResolveGdrive(dl) {
+  if (!GD_RE.test(dl.raw || '')) return dl;
+  try {
+    const d = await lkGet('google-drive/direct2', { url: dl.raw }, 20000);
+    const u = fixUrl(d.download_url || d.url || d.result?.download_url || d.result?.url || deepUrl(d));
+    if (u.startsWith('http')) return { ...dl, link: u };
+  } catch (e) { console.log('gdrive direct2 failed:', e?.message); }
+  return dl;
+}
+
+async function showLkLinks(ctx, chat, quoted, stage, meta, links, dest = null) {
+  const { sock } = ctx;
+  const shown = links.slice(0, 30);
+  let t = `🎬 *${meta.title}*${meta.year ? ` (${meta.year})` : ''}\n`;
+  if (meta.sub) t += `${meta.sub}\n`;
+  t += `🗿 *Source:* ${meta.site}\n`;
+  if (dest) t += `📤 *Send to:* ${dest.name}\n`;
+  t += `\n*📥 SELECT QUALITY (${shown.length})*\n`;
+  shown.forEach((d, i) => {
+    const ic = /1080|2160|4k/i.test(d.quality) ? '🔥' : /720/.test(d.quality) ? '💎' : '📱';
+    t += `*${pad(i + 1)}* ➜ ${ic} ${d.tag}${d.quality}${d.size ? ` 💾 ${d.size}` : ''}\n`;
+  });
+  t += `\n🔢 *Reply with a number*${foot(ctx)}`;
+  const sent = await sendRich(ctx, chat, meta.poster || logoContent(), t, quoted);
+  addWait(ctx, chat, sent.key.id, stage, { meta, links: shown, dest });
+  await sock.sendMessage(chat, { react: { text: '✅', key: quoted.key } }).catch(() => {});
+}
+
+// ============================================================
+//  .dm  DinkaMovies  (search -> [season/episode] -> quality -> file)
+// ============================================================
+const dmLinks = arr => (Array.isArray(arr) ? arr : [])
+  .filter(l => l?.url && !['watch_page', 'telegram_channel'].includes(l.link_type))
+  .map(l => ({
+    raw: String(l.url).trim(), link: fixUrl(l.url),
+    quality: l.quality || String(l.label || 'HD').split('[')[0].trim() || 'HD',
+    size: l.size || (String(l.label || '').match(/\[(.*?)\]/) || [])[1] || '', tag: '',
+  }))
+  .filter(l => l.link.startsWith('http') && !/t\.me|telegram\./i.test(l.link));
+
+async function cmdDm(ctx, chat, msg, query) {
+  const { sock } = ctx;
+  const say = t => sock.sendMessage(chat, { text: t + foot(ctx) }, { quoted: msg });
+  if (!query) return say(`❌ *Usage:* ${PREFIX}dm <movie or series name>\n\n📝 *Example:*\n${PREFIX}dm Ben 10\n${PREFIX}dm Planet Hulk`);
+  await sock.sendMessage(chat, { react: { text: '🔍', key: msg.key } }).catch(() => {});
+  try {
+    const res = await cached(`dm:${query.toLowerCase()}`, 10 * 60 * 1000, () => lkGet('dinkamovieslk/search', { q: query, query, type: 'all', limit: 10 }, 20000));
+    const results = (Array.isArray(res.results) ? res.results : []).filter(x => x?.title && x?.url).slice(0, 10);
+    if (!results.length) { await sock.sendMessage(chat, { react: { text: '❌', key: msg.key } }).catch(() => {}); return say(`❌ *No results found for:* ${query}`); }
+    let t = `🎬 *DINKAMOVIES SEARCH*\n📋 « ${clip(query, 40)} »  •  ${results.length} found\n\n`;
+    results.forEach((it, i) => { t += `*${pad(i + 1)}* ➜ ${clip(it.title, 45)}\n      📅 ${it.year || 'N/A'} • 🎞 ${it.type || 'N/A'}\n`; });
+    t += `\n🔢 *Reply with a number*${foot(ctx)}`;
+    const sent = await sendRich(ctx, chat, results[0].poster || logoContent(), t, msg);
+    addWait(ctx, chat, sent.key.id, 'dm_search', { results });
+  } catch (e) {
+    await sock.sendMessage(chat, { react: { text: '❌', key: msg.key } }).catch(() => {});
+    await say(`❌ *API Error:* ${clip(e.message, 150)}`);
+  }
+}
+
+async function handleDm(ctx, chat, msg, w, idx) {
+  const { sock } = ctx;
+  const quoted = msg;
+  const bad = n => sock.sendMessage(chat, { text: `❌ 1 - ${n} athara number ekak denna.` }, { quoted });
+  try {
+    // 1) search result chosen
+    if (w.stage === 'dm_search') {
+      const list = w.data.results;
+      if (!(idx >= 0 && idx < list.length)) return bad(list.length);
+      await sock.sendMessage(chat, { react: { text: '⏳', key: msg.key } }).catch(() => {});
+      const item = list[idx];
+      const isMovie = String(item.type).toLowerCase() === 'movie';
+      const d = (await lkGet(`dinkamovieslk/${isMovie ? 'info' : 'tvshow'}`, { url: item.url })).data;
+      if (!d) throw new Error('Details hamu unee naha.');
+      const sub = `⭐ ${d.imdb_rating || 'N/A'}  •  ⏱ ${d.runtime || 'N/A'}  •  🎭 ${(d.genres || []).join(', ') || 'N/A'}`;
+
+      if (d.type === 'movie' || !d.episodes_page_url) {            // movie (or a show without an episode page) -> quality list
+        const links = dmLinks(d.download_links);
+        if (!links.length) throw new Error('Download links hamu unee naha.');
+        return showLkLinks(ctx, chat, quoted, 'dm_links', {
+          title: d.title || item.title, year: d.year || item.year, poster: d.poster || item.poster, site: 'DinkaMovies', sub,
+        }, links);
+      }
+      const t = `📺 *${d.title || item.title}* (${d.year || item.year || 'N/A'})\n${sub}\n\n🔢 *Episode number ekata reply karanna*\n_Eg:_ *5* → S01E05   |   *2 5* → Season 2, Episode 5${foot(ctx)}`;
+      const sent = await sendRich(ctx, chat, d.poster || item.poster || logoContent(), t, quoted);
+      return addWait(ctx, chat, sent.key.id, 'dm_ep', { show: d, item });
+    }
+
+    // 2) episode typed  ("5"  or  "season episode")
+    if (w.stage === 'dm_ep') {
+      const n = numsOf(parseMsg(msg).text);
+      if (!n.length) return bad(999);
+      const [season, ep] = n.length >= 2 ? n : [1, n[0]];
+      await sock.sendMessage(chat, { react: { text: '⏳', key: msg.key } }).catch(() => {});
+      const show = w.data.show;
+      const e = (await lkGet('dinkamovieslk/episode', { url: show.url || w.data.item.url, se: season, season, ep, episode: ep })).data;
+      if (!e?.download_url) throw new Error(`S${pad(season)}E${pad(ep)} ekata direct link ekak naha.`);
+      const dl = await lkResolveGdrive({ raw: String(e.download_url).trim(), link: fixUrl(e.download_url), quality: 'Direct', size: e.size || '', tag: `S${pad(season)}E${pad(ep)} ` });
+      if (/mega\.nz/i.test(dl.link)) return sock.sendMessage(chat, { text: `✅ *Download Link Ready!*\n\n🎬 ${e.series || show.title}\n\n🔗 ${dl.link}\n\n💡 _Mega links must be opened in a browser._${foot(ctx)}` }, { quoted });
+      return sendFile(ctx, chat, quoted, { title: [e.series || show.title, e.title].filter(Boolean).join(' - '), poster: e.poster || show.poster, site: 'DinkaMovies' }, dl);
+    }
+
+    // 3) quality chosen
+    if (w.stage === 'dm_links') {
+      const list = w.data.links;
+      if (!(idx >= 0 && idx < list.length)) return bad(list.length);
+      await sock.sendMessage(chat, { react: { text: '⏳', key: msg.key } }).catch(() => {});
+      const dl = await lkResolveGdrive(list[idx]);
+      if (/mega\.nz/i.test(dl.link)) {
+        return sock.sendMessage(chat, { text: `✅ *Download Link Ready!*\n\n🎬 *${w.data.meta.title}*\n🎥 *Quality:* ${dl.quality}\n💾 *Size:* ${dl.size || 'N/A'}\n\n🔗 ${dl.link}\n\n💡 _Mega links must be opened in a browser._${foot(ctx)}` }, { quoted });
+      }
+      return sendFile(ctx, chat, quoted, w.data.meta, dl);
+    }
+  } catch (e) {
+    await sock.sendMessage(chat, { react: { text: '❌', key: msg.key } }).catch(() => {});
+    await sock.sendMessage(chat, { text: `❌ *Error:* ${clip(e.message, 200)}${foot(ctx)}` }, { quoted });
+  }
+}
+
+// ============================================================
+//  .cz  CineSubz  (search -> [season/episode] -> quality -> file)
+//  laksidu: cinesubz/search | movie | tvshow | episode | dl
+// ============================================================
+// download_links look like { url: <zt page>, meta: "WEBRip 720p • 600 MB" }  ->  url must go through cinesubz/dl first
+const czLinks = arr => (Array.isArray(arr) ? arr : [])
+  .filter(l => l?.url)
+  .map(l => {
+    const meta = String(l.meta || l.label || l.quality || '').trim();
+    const size = (meta.match(/(\d+(?:\.\d+)?\s*(?:GB|MB))/i) || [])[1] || l.size || '';
+    const quality = meta.replace(/\s*[•|·-]?\s*\d+(?:\.\d+)?\s*(?:GB|MB)/i, '').replace(/[\s•|·-]+$/, '').trim() || l.quality || 'HD';
+    return { raw: String(l.url).trim(), link: String(l.url).trim(), quality, size, tag: '', needResolve: true };
+  });
+
+async function czResolve(dl) {
+  if (!dl.needResolve) return dl;
+  const r = (await lkGet('cinesubz/dl', { url: dl.raw })).data;
+  if (!r?.direct_url) throw new Error('Direct link resolve karanna beri una.');
+  return { ...dl, link: r.direct_url, size: dl.size || r.size || '', needResolve: false };
+}
+
+// movie details + links. laksidu's movie endpoint sometimes 404s -> fall back to the older CineSubz source (same site)
+async function czMovieInfo(item) {
+  try {
+    const d = (await lkGet('cinesubz/movie', { url: item.url })).data;
+    const links = czLinks(d?.download_links);
+    if (d && links.length) return { d, links };
+  } catch (e) { console.log('cz movie (laksidu) failed:', e?.message); }
+  try {
+    const r = await cached(`i:${item.url}`, 15 * 60 * 1000, () => api('movie/cinesubz/infodl', item.url));
+    const info = r?.data;
+    const links = normalizeLinks(info?.downloads);
+    if (info && links.length) {
+      return {
+        links,
+        d: { title: info.title, year: info.year, imdb_rating: info.imdb || info.rating, genres: info.genres || info.tags, poster: info.image, description: info.story, runtime: info.duration },
+      };
+    }
+  } catch (e) { console.log('cz movie (fallback) failed:', e?.message); }
+  return null;
+}
+const joinGenres = g => (Array.isArray(g) ? g.join(', ') : String(g || ''));
+
+async function cmdCz(ctx, chat, msg, query) {
+  const { sock } = ctx;
+  const say = t => sock.sendMessage(chat, { text: t + foot(ctx) }, { quoted: msg });
+  if (!query) return say(`❌ *Usage:* ${PREFIX}cz <movie or tv show>\n\n📝 *Example:*\n${PREFIX}cz spider`);
+  await sock.sendMessage(chat, { react: { text: '🔍', key: msg.key } }).catch(() => {});
+  try {
+    const res = await cached(`cz:${query.toLowerCase()}`, 10 * 60 * 1000, () => lkGet('cinesubz/search', { q: query, query }, 20000));
+    const results = (Array.isArray(res.results) ? res.results : []).filter(x => x?.title && x?.url).slice(0, 10);
+    if (!results.length) { await sock.sendMessage(chat, { react: { text: '❌', key: msg.key } }).catch(() => {}); return say(`❌ *No results found for:* ${query}`); }
+    let t = `🎬 *CINESUBZ SEARCH*\n📋 « ${clip(query, 40)} »  •  ${results.length} found\n\n`;
+    results.forEach((it, i) => { t += `*${pad(i + 1)}* ➜ ${clip(it.title, 45)}\n      📅 ${it.year || 'N/A'} • ⭐ ${it.rating || 'N/A'} • ${it.type === 'movie' ? '🎬 Movie' : '📺 TV Show'}\n`; });
+    t += `\n🔢 *Reply with a number*${foot(ctx)}`;
+    const sent = await sendRich(ctx, chat, results[0].poster || logoContent(), t, msg);
+    addWait(ctx, chat, sent.key.id, 'cz_search', { results });
+  } catch (e) {
+    await sock.sendMessage(chat, { react: { text: '❌', key: msg.key } }).catch(() => {});
+    await say(`❌ *API Error:* ${clip(e.message, 150)}`);
+  }
+}
+
+async function handleCz(ctx, chat, msg, w, idx) {
+  const { sock } = ctx;
+  const quoted = msg;
+  const bad = n => sock.sendMessage(chat, { text: `❌ 1 - ${n} athara number ekak denna.` }, { quoted });
+  try {
+    // 1) search result chosen
+    if (w.stage === 'cz_search') {
+      const list = w.data.results;
+      if (!(idx >= 0 && idx < list.length)) return bad(list.length);
+      await sock.sendMessage(chat, { react: { text: '⏳', key: msg.key } }).catch(() => {});
+      const item = list[idx];
+
+      if (item.type === 'movie') {
+        const info = await czMovieInfo(item);
+        if (!info) {
+          await sock.sendMessage(chat, { react: { text: '⚠️', key: msg.key } }).catch(() => {});
+          return sock.sendMessage(chat, { text: `⚠️ *${item.title}* ekata download links hamu unee naha.\n\n🌐 _Browser ekakin open karanna:_\n${item.url}${foot(ctx)}` }, { quoted });
+        }
+        const d = info.d;
+        return showLkLinks(ctx, chat, quoted, 'cz_links', {
+          title: d.title || item.title, year: d.year || item.year, poster: d.poster || item.poster, site: 'CineSubz',
+          sub: `⭐ ${d.imdb_rating || item.rating || 'N/A'}  •  🎭 ${joinGenres(d.genres) || 'N/A'}`,
+        }, info.links);
+      }
+
+      const d = (await lkGet('cinesubz/tvshow', { url: item.url })).data;
+      if (!d) throw new Error('TV Show details hamu unee naha.');
+      const seasons = (d.seasons || []).map(s => `S${s.season}: ${(s.episodes || []).length} eps`).join(' • ');
+      const t = `📺 *${d.title || item.title}* (${d.year || item.year || 'N/A'})\n⭐ ${d.imdb_rating || 'N/A'}  •  📦 ${d.total_seasons ?? '?'} seasons  •  🎞 ${d.total_episodes ?? '?'} episodes\n${seasons ? `_${seasons}_\n` : ''}\n🔢 *Season & Episode ekata reply karanna*\n_Eg:_ *1 1* → Season 1, Episode 1${foot(ctx)}`;
+      const sent = await sendRich(ctx, chat, d.poster || item.poster || logoContent(), t, quoted);
+      return addWait(ctx, chat, sent.key.id, 'cz_ep', { show: d, item });
+    }
+
+    // 2) "season episode" typed
+    if (w.stage === 'cz_ep') {
+      const show = w.data.show, seasons = show.seasons || [];
+      const n = numsOf(parseMsg(msg).text);
+      if (!n.length) return bad(999);
+      const [season, ep] = n.length >= 2 ? n : [seasons.length === 1 ? Number(seasons[0].season) : 1, n[0]];
+      const sd = seasons.find(s => Number(s.season) === season);
+      if (!sd) return sock.sendMessage(chat, { text: `❌ *Season ${season} not found*${foot(ctx)}` }, { quoted });
+      const ed = (sd.episodes || []).find(e => Number(e.episode) === ep);
+      if (!ed) return sock.sendMessage(chat, { text: `❌ *Episode ${ep} not found in Season ${season}*${foot(ctx)}` }, { quoted });
+      await sock.sendMessage(chat, { react: { text: '⏳', key: msg.key } }).catch(() => {});
+      const er = (await lkGet('cinesubz/episode', { url: ed.url })).data;
+      const tag = `S${pad(season)}E${pad(ep)} `;
+      const links = czLinks(er?.download_links).map(l => ({ ...l, tag }));
+      if (!links.length) throw new Error(`${tag.trim()} ekata download links hamu unee naha.`);
+      const meta = { title: er?.title || `${show.title} ${tag.trim()}`, poster: show.poster, site: 'CineSubz', sub: `🎞 *Episode:* ${tag.trim()}` };
+      if (links.length === 1) return sendFile(ctx, chat, quoted, meta, await czResolve(links[0]));
+      return showLkLinks(ctx, chat, quoted, 'cz_links', meta, links);
+    }
+
+    // 3) quality chosen -> resolve the real link -> send
+    if (w.stage === 'cz_links') {
+      const list = w.data.links;
+      if (!(idx >= 0 && idx < list.length)) return bad(list.length);
+      await sock.sendMessage(chat, { react: { text: '⏳', key: msg.key } }).catch(() => {});
+      return sendFile(ctx, chat, quoted, w.data.meta, await czResolve(list[idx]), w.data.dest);
+    }
+  } catch (e) {
+    await sock.sendMessage(chat, { react: { text: '❌', key: msg.key } }).catch(() => {});
+    await sock.sendMessage(chat, { text: `❌ *Error:* ${clip(e.message, 200)}${foot(ctx)}` }, { quoted });
+  }
+}
+
+// ---------- CineSubz for .sendmovie (no questions asked: search -> first movie -> best link) ----------
+const pickQuality = links => {
+  for (const q of [/720/, /1080/, /480/]) { const hit = links.find(l => q.test(l.quality)); if (hit) return hit; }
+  return links[0];
+};
+async function czForSendMovie(name) {
+  const res = await lkGet('cinesubz/search', { q: name, query: name }, 15000);
+  const movies = (Array.isArray(res.results) ? res.results : []).filter(x => x?.url && String(x.type).toLowerCase() === 'movie');
+  const item = movies.find(x => String(x.title).toLowerCase().includes(name.toLowerCase())) || movies[0];
+  if (!item) return null;
+  const info = await czMovieInfo(item);
+  const usable = (info?.links || []).filter(l => !/mega\.nz/i.test(l.link));
+  if (!usable.length) return null;
+  const dl = await czResolve(pickQuality(usable));
+  const d = info.d;
+  return {
+    dl,
+    meta: {
+      title: d.title || item.title, year: d.year || item.year, poster: d.poster || item.poster, site: 'CineSubz',
+      imdb: d.imdb_rating || item.rating, duration: d.runtime, genres: joinGenres(d.genres), story: d.description || d.story,
+    },
+  };
 }
 
 // ------------------------------------------------------------
@@ -1546,10 +1894,10 @@ async function onMessage(ctx, msg, type) {
   // ----- number replies (search / episode / quality) -----
   let wid = null;
   if (p.stanzaId && ctx.waiting.has(p.stanzaId)) wid = p.stanzaId;
-  else if (!p.stanzaId && /^\d{1,3}$/.test(p.text)) wid = ctx.lastWait.get(chat);
+  else if (!p.stanzaId && /^\d{1,3}(?:\s+\d{1,3})?$/.test(p.text)) wid = ctx.lastWait.get(chat);
   if (wid) {
     const w = ctx.waiting.get(wid);
-    if (w && w.exp > Date.now() && numOf(w.chat) === numOf(chat) && /^\d{1,3}$/.test(p.text)) {
+    if (w && w.exp > Date.now() && numOf(w.chat) === numOf(chat) && (/^\d{1,3}$/.test(p.text) || (SEASON_EP_STAGES.has(w.stage) && /^\d{1,3}\s+\d{1,3}$/.test(p.text)))) {
       if ((w.stage === 'settings' || w.data?.dest) && !isOwner) return;   // owner-only menus
       return handlePick(ctx, chat, msg, w, parseInt(p.text, 10) - 1);
     }
@@ -1611,6 +1959,14 @@ async function onMessage(ctx, msg, type) {
   if (SOURCE_BY_CMD[cmd]) return cmdMovie(ctx, chat, msg, args.join(' '), [SOURCE_BY_CMD[cmd]]);
 
   if (cmd === 'dz') return cmdDz(ctx, chat, msg, args.join(' '));
+  if (cmd === 'cz') {
+    if (ctx.settings.DL_CZ === false) return reply({ text: `🚫 .cz owner disable karala thiyenne.${foot(ctx)}` });
+    return cmdCz(ctx, chat, msg, args.join(' '));
+  }
+  if (cmd === 'dm') {
+    if (ctx.settings.DL_DM === false) return reply({ text: `🚫 .dm owner disable karala thiyenne.${foot(ctx)}` });
+    return cmdDm(ctx, chat, msg, args.join(' '));
+  }
 
   if (cmd === 'moviesend') {
     if (!isOwner) return reply({ text: `🔒 Owner only command.${foot(ctx)}` });
