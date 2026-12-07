@@ -384,6 +384,7 @@ const SETTING_DEFS = [
   { key: 'DL_DM', cmd: 'dmdl', group: 'Downloaders', label: 'DinkaMovies (.dm)', desc: 'Search & download DinkaMovies movies / series', def: true },
   { key: 'DL_APK', cmd: 'apkdl', group: 'Downloaders', label: 'APK (.apk)', desc: 'Search & download APKMody apps', def: true },
   { key: 'DL_LITE', cmd: 'litedl', group: 'Downloaders', label: 'LiteAPKs (.lite)', desc: 'Search & download mod APKs from LiteAPKs', def: true },
+  { key: 'DL_SONG', cmd: 'songdl', group: 'Downloaders', label: 'Songs (.song)', desc: 'Search YouTube & download songs as MP3', def: true },
   { key: 'DL_SC', cmd: 'scdl', group: 'Downloaders', label: 'SinhalaCartoons (.sc)', desc: 'Search & download cartoons / movies / episodes from SinhalaCartoons', def: true },
   { key: 'DL_BOOK', cmd: 'bookdl', group: 'Downloaders', label: 'Books (.book)', desc: 'Search & download romantic books (PDF / EPUB)', def: true },
   ...Object.entries(SOURCES).map(([id, x]) => ({ key: `SRC_${id}`, cmd: `src_${id}`, group: 'Movie sources', label: x.label, desc: `Search & download from ${x.label}`, def: true })),
@@ -541,6 +542,7 @@ ${srcLines}
 ╭━━〔 📥 *DOWNLOADERS* 〕
 ┃ ${P}yt <name / youtube url>
 ┃ ${P}apk <app name>
+┃ ${P}song <song name>  _(MP3)_
 ┃ ${P}sc <cartoon / movie>  _(SinhalaCartoons)_
 ┃ ${P}lite <app name>  _(LiteAPKs mod apk)_
 ┃ ${P}book <genre>  _(romantic books · PDF/EPUB)_
@@ -578,7 +580,7 @@ const MENU_CATS = [
     mCmd('sendmovie <link> <name>', 'DubZoneLK → CineSubz full movie, else MovieBox trailer'),
   ]) },
   { icon: '📥', name: 'Downloaders', sub: 'youtube · apk · trailers', build: ctx => mBox('📥 *DOWNLOADERS*', [
-    mCmd('yt <name / link>', 'YouTube video or audio, any quality'), mCmd('apk <app name>', 'APKMody apps & games'), mCmd('mb <movie name>', 'MovieBox trailer'), mCmd('sc <cartoon / movie>', 'SinhalaCartoons'), mCmd('lite <app name>', 'LiteAPKs mod APKs'), mCmd('book <genre>', 'Romantic books (PDF / EPUB)'),
+    mCmd('yt <name / link>', 'YouTube video or audio, any quality'), mCmd('apk <app name>', 'APKMody apps & games'), mCmd('mb <movie name>', 'MovieBox trailer'), mCmd('song <song name>', 'YouTube song (MP3)'), mCmd('sc <cartoon / movie>', 'SinhalaCartoons'), mCmd('lite <app name>', 'LiteAPKs mod APKs'), mCmd('book <genre>', 'Romantic books (PDF / EPUB)'),
     '', ...mState(ctx, ['Downloaders']),
   ]) },
   { icon: '🛡️', name: 'Protection', sub: 'anti delete · edit · call · link', build: ctx => mBox('🛡️ *PROTECTION*', [...mState(ctx, ['Protection', 'Groups']), '', mCmd('vv', 'Reply to a view-once message (owner)')]) },
@@ -703,6 +705,7 @@ async function handlePick(ctx, chat, msg, w, idx) {
   if (w.stage.startsWith('cz_')) return handleCz(ctx, chat, msg, w, idx);
   if (w.stage.startsWith('bk_')) return handleBook(ctx, chat, msg, w, idx);
   if (w.stage.startsWith('sc_')) return handleSC(ctx, chat, msg, w, idx);
+  if (w.stage.startsWith('song_')) return handleSong(ctx, chat, msg, w, idx);
   const list = w.stage === 'search' ? w.data.results : w.stage === 'episodes' ? w.data.episodes : w.data.links;
   if (!(idx >= 0 && idx < list.length)) {
     return sock.sendMessage(chat, { text: `❌ 1 - ${list.length} athara number ekak denna.` }, { quoted });
@@ -1010,7 +1013,11 @@ async function sendFile(ctx, chat, quoted, meta, dl, dest = null) {
     react('📤');
     const real = probe.size || (await fs.stat(tmp)).size;
     await postFirst();
-    const sent = await sock.sendMessage(target, {
+    let sent;
+    if (o.asAudio) {                                   // playable music message (+ small info text)
+      sent = await sock.sendMessage(target, { audio: { stream: fs.createReadStream(tmp) }, mimetype: mime, fileName, ptt: false }, opt);
+      if (o.caption) await sock.sendMessage(target, { text: o.caption(real) + foot(ctx) }, opt).catch(() => {});
+    } else sent = await sock.sendMessage(target, {
       document: { stream: fs.createReadStream(tmp) },
       mimetype: mime,
       fileName,
@@ -2155,6 +2162,63 @@ async function handleSC(ctx, chat, msg, w, idx) {
 }
 
 // ------------------------------------------------------------
+//  .song <name>  (YouTube search -> pick -> MP3)
+// ------------------------------------------------------------
+const SONG_API = (process.env.SONG_API_BASE || 'https://api.shaggytech.online/api/proxy/api').replace(/\/+$/, '');
+const SONG_KEY = process.env.SONG_API_KEY || SC_KEY;              // same SHAGGY key, lives in .env
+
+async function cmdSong(ctx, chat, msg, q) {
+  const { sock } = ctx;
+  const say = t => sock.sendMessage(chat, { text: t + foot(ctx) }, { quoted: msg });
+  if (!q) return say(`❌ *Usage:* ${PREFIX}song <song name or YouTube url>\n\n📝 *Example:*\n${PREFIX}song bowitiya mal\n${PREFIX}song https://youtu.be/q3QcfUL3O2c`);
+  if (!SONG_KEY) return say('❌ SONG_API_KEY (or SC_API_KEY) .env eke set karala ne.');
+  await sock.sendMessage(chat, { react: { text: '🔍', key: msg.key } }).catch(() => {});
+  try {
+    if (isYtUrl(q)) return await songDownload(ctx, chat, msg, { url: q.trim() });
+    const res = await cached(`song:${q.toLowerCase()}`, 10 * 60 * 1000, async () =>
+      (await web.get(`${SONG_API}/yt/search`, { params: { q, query: q, limit: 10, api_key: SONG_KEY }, headers: { 'User-Agent': 'Mozilla/5.0' }, timeout: 20000 })).data);
+    const results = (res?.results || res?.data?.videos || []).filter(v => v?.videoId || v?.url).slice(0, 10);
+    if (!res?.status || !results.length) return say(`❌ *No songs found for:* ${q}`);
+    let t = `🎵 *SONG SEARCH*\n📋 « ${clip(q, 40)} »\n\n`;
+    results.forEach((v, i) => { t += `*${pad(i + 1)}* ➜ ${clip(v.title, 50)}\n      ⏱ ${v.duration || 'N/A'}${v.author ? ` • 👤 ${clip(v.author, 25)}` : ''}\n`; });
+    t += `\n🔢 *Reply with a number*${foot(ctx)}`;
+    const sent = await sendRich(ctx, chat, results[0].thumbnail || logoContent(), t, msg);
+    addWait(ctx, chat, sent.key.id, 'song_search', { results });
+  } catch (e) {
+    await sock.sendMessage(chat, { react: { text: '❌', key: msg.key } }).catch(() => {});
+    await say(`❌ *API Error:* ${clip(e.message, 150)}`);
+  }
+}
+
+async function songDownload(ctx, chat, quoted, v) {
+  const { sock } = ctx;
+  const url = v.url || `https://www.youtube.com/watch?v=${v.videoId}`;
+  const { data: res } = await web.get(`${SONG_API}/ytmp3`, { params: { url, api_key: SONG_KEY }, headers: { 'User-Agent': 'Mozilla/5.0' }, timeout: 40000 });
+  const d = res?.data;
+  if (!res?.status || !d?.download_url) throw new Error('MP3 link hamu unee naha.');
+  const title = d.title || v.title || 'Song';
+  return sendFile(ctx, chat, quoted, {
+    title, site: 'YouTube',
+    file: {
+      ext: 'mp3', mime: 'audio/mpeg', name: `${safeName(title)}.mp3`, asAudio: true,
+      caption: real => `🎵 *${title}*\n🎧 *Quality:* ${d.quality || 'MP3'}\n💾 *Size:* ${fmtBytes(real)}`,
+    },
+  }, { link: d.download_url, quality: d.quality || 'MP3', tag: '' });
+}
+
+async function handleSong(ctx, chat, msg, w, idx) {
+  const { sock } = ctx;
+  const list = w.data.results;
+  if (!(idx >= 0 && idx < list.length)) return sock.sendMessage(chat, { text: `❌ 1 - ${list.length} athara number ekak denna.` }, { quoted: msg });
+  await sock.sendMessage(chat, { react: { text: '⏳', key: msg.key } }).catch(() => {});
+  try { await songDownload(ctx, chat, msg, list[idx]); }
+  catch (e) {
+    await sock.sendMessage(chat, { react: { text: '❌', key: msg.key } }).catch(() => {});
+    await sock.sendMessage(chat, { text: `❌ *Error:* ${clip(e.message, 200)}${foot(ctx)}` }, { quoted: msg });
+  }
+}
+
+// ------------------------------------------------------------
 //  .lite <app name>  (LiteAPKs direct APK download)
 // ------------------------------------------------------------
 const LITE_API = (process.env.LITE_API_URL || 'https://api.chamindu.site/api/v1/apk/liteapks/search').replace(/\/+$/, '');
@@ -2427,6 +2491,10 @@ async function onMessage(ctx, msg, type) {
     return cmdReact(ctx, chat, msg, args);
   }
 
+  if (cmd === 'song') {
+    if (ctx.settings.DL_SONG === false) return reply({ text: `🚫 .song owner disable karala thiyenne.${foot(ctx)}` });
+    return cmdSong(ctx, chat, msg, args.join(' '));
+  }
   if (cmd === 'sc') {
     if (ctx.settings.DL_SC === false) return reply({ text: `🚫 .sc owner disable karala thiyenne.${foot(ctx)}` });
     return cmdSC(ctx, chat, msg, args.join(' '));
