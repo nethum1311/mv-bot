@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#05070f">
 <title>SHAGGY MOVIE BOT | Pair</title>
+<script>try{var __t=localStorage.getItem('mv.theme');if(__t)document.documentElement.setAttribute('data-theme',__t)}catch(e){}</script>
 <link rel="icon" href="https://files.catbox.moe/7f7r72.jpg">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -109,9 +110,45 @@ details.adm{margin-top:18px;color:var(--mut);font-size:13px}details.adm summary{
 .toast.show{opacity:1;transform:translate(-50%,0)}.toast.ok{background:linear-gradient(120deg,#4fe8b8,#5fe3ff)}.toast.err{background:linear-gradient(120deg,#ff7a94,#ffb36b)}
 @media(prefers-reduced-motion:reduce){button,.tg,.tg::after,.toast{transition:none}html{scroll-behavior:auto}}
 </style>
+<style>
+/* 🎨 THEMES  — amber (default) · emerald · rose · ocean = flat dark.   crystal = the glass look from the first stylesheet.
+   Pick one with the 🎨 button (top right); the choice is remembered in this browser. */
+:root{--ice:#f6efff;--mut:#b9a8d6;--violet:#ffb43a;--cyan:#ffd27a;--edge:#44306a;--glass:#24163d;--bgc:#170d2a;--cardc:#24163d;--btnc:#32215a;--acc:#ffb43a;--ink2:#1c1030}
+html[data-theme=emerald]{--ice:#ecfff7;--mut:#9fcdbd;--violet:#34d399;--cyan:#86efac;--edge:#1f4d45;--glass:#0f2a26;--bgc:#07181a;--cardc:#0f2a26;--btnc:#153b36;--acc:#34d399;--ink2:#04201a}
+html[data-theme=rose]{--ice:#fff0f4;--mut:#d3a5b5;--violet:#ff6b8b;--cyan:#ffa3b8;--edge:#5a2540;--glass:#2a1020;--bgc:#1a0a14;--cardc:#2a1020;--btnc:#3b1830;--acc:#ff6b8b;--ink2:#2a0a16}
+html[data-theme=ocean]{--ice:#eaf6ff;--mut:#9bb8d6;--violet:#38bdf8;--cyan:#7dd3fc;--edge:#1e3a5f;--glass:#0f2038;--bgc:#08111f;--cardc:#0f2038;--btnc:#142b4a;--acc:#38bdf8;--ink2:#04182b}
+html[data-theme=crystal]{--acc:#8b7bff;--ice:#e6f6ff;--mut:#a3b3dc;--violet:#8b7bff;--cyan:#5fe3ff;--edge:rgba(200,230,255,.2);--glass:linear-gradient(145deg,rgba(255,255,255,.11),rgba(255,255,255,.03))}
+html:not([data-theme=crystal]) body{background:var(--bgc)}
+html:not([data-theme=crystal]) .card{background:var(--cardc);box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;border-radius:14px}
+html:not([data-theme=crystal]) .card::before{display:none}
+html:not([data-theme=crystal]) header{text-align:left}
+html:not([data-theme=crystal]) .gem{margin:0;width:64px;height:64px;border-radius:18px;background:var(--acc);box-shadow:none}
+html:not([data-theme=crystal]) .logo{border-radius:15px;border-color:var(--bgc)}
+html:not([data-theme=crystal]) h1,html:not([data-theme=crystal]) .dev{text-shadow:none}
+html:not([data-theme=crystal]) button{background:var(--acc);color:var(--ink2);box-shadow:none;transition:transform .12s,filter .12s}
+html:not([data-theme=crystal]) button:active{transform:scale(.97)}
+html:not([data-theme=crystal]) .btn2,html:not([data-theme=crystal]) .tab{background:var(--btnc);color:var(--ice);border:1px solid var(--edge)}
+html:not([data-theme=crystal]) .tab.on{background:var(--acc);color:var(--ink2)}
+html:not([data-theme=crystal]) input,html:not([data-theme=crystal]) textarea{background:var(--bgc);border-color:var(--edge)}
+.how{list-style:none;margin-bottom:20px;border-left:3px solid var(--acc)}
+.how li{padding:8px 0 8px 18px}.how span{display:block;color:var(--mut);font-size:14px}
+/* theme picker */
+.thm{position:fixed;top:14px;right:14px;z-index:60}
+.thm>button.tb{width:46px;height:46px;padding:0;margin:0;border-radius:50%;display:grid;place-items:center;font-size:21px;line-height:1;background:rgba(10,12,24,.7)!important;color:#fff!important;border:1px solid var(--edge);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);box-shadow:0 10px 28px -8px #000!important;transition:transform .2s}
+.thm>button.tb:hover{transform:rotate(18deg) scale(1.06)}
+.thm .pop{position:absolute;right:0;top:56px;width:min(260px,calc(100vw - 28px));padding:14px;border-radius:18px;background:rgba(10,12,24,.94);border:1px solid var(--edge);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);box-shadow:0 26px 60px -18px #000;opacity:0;transform:translateY(-6px) scale(.97);pointer-events:none;transition:.18s}
+.thm.open .pop{opacity:1;transform:none;pointer-events:auto}
+.thm h4{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:var(--mut);margin:0 2px 10px}
+.thm .opts{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.thm .opt{display:flex;align-items:center;gap:9px;margin:0;width:auto;min-height:46px;padding:6px 10px;border-radius:12px;border:1px solid var(--edge);background:rgba(255,255,255,.04)!important;color:var(--ice)!important;font-size:13.5px;font-weight:600;text-align:left;cursor:pointer;box-shadow:none!important}
+.thm .opt:hover{background:rgba(255,255,255,.09)!important}
+.thm .opt[aria-pressed=true]{border-color:var(--cyan);box-shadow:0 0 0 3px rgba(255,255,255,.07)!important}
+.thm .sw3{display:flex;flex:none}.thm .sw3 i{width:13px;height:22px;display:block}.thm .sw3 i:first-child{border-radius:7px 0 0 7px}.thm .sw3 i:last-child{border-radius:0 7px 7px 0}
+</style>
 </head>
 <body>
-<canvas id="crystal" aria-hidden="true"></canvas>
+<div class="thm" id="thm"><button type="button" class="tb" id="thmB" aria-label="Change theme" aria-expanded="false" aria-controls="thmP">🎨</button><div class="pop" id="thmP" role="group" aria-label="Theme"><h4>Theme</h4><div class="opts" id="thmO"></div></div></div>
+
 <div class="wrap">
   <header>
     <div class="gem"><img class="logo" src="https://files.catbox.moe/7f7r72.jpg" alt="SHAGGY MOVIE BOT logo"></div>
@@ -138,6 +175,12 @@ details.adm{margin-top:18px;color:var(--mut);font-size:13px}details.adm summary{
       <li>Enter the code above — bot connects automatically ✅</li>
     </ol>
   </section>
+<ul class="how">
+<li><b>1. Number eka gahanna</b><span>Country code ekath ekka (947…)</span></li>
+<li><b>2. Code eka WhatsApp ekata danna</b><span>Linked devices → Link with phone number</span></li>
+<li><b>3. Bot eka wada patan gannawa</b><span>Oni welawaka unlink karanna puluwan</span></li>
+</ul>
+
 
   <section class="card">
     <h2>Live request analyzer</h2>
@@ -160,6 +203,10 @@ details.adm{margin-top:18px;color:var(--mut);font-size:13px}details.adm summary{
   <section class="card">
     <h2>What the bot can do</h2>
     <div class="cmds">
+      <div class="cmd"><b>.tt &lt;link&gt; / .tts &lt;word&gt;</b><span>TikTok video (no watermark)</span></div>
+      <div class="cmd"><b>.fb &lt;link&gt;</b><span>Facebook video</span></div>
+      <div class="cmd"><b>.cine &lt;name&gt;</b><span>CineSubz via the Shaggy API: movies + TV, pick season / episode / quality</span></div>
+      <div class="cmd"><b>say &ldquo;shaggy&rdquo;</b><span>Shaggy AI answers in friendly Sinhala</span></div>
       <div class="cmd"><b>.movie &lt;name&gt;</b><span>Search 7 Sinhala-sub sites, pick a number, get the file</span></div>
       <div class="cmd"><b>.yt &lt;name / link&gt;</b><span>YouTube video or audio in any quality</span></div>
       <div class="cmd"><b>.mb &lt;movie&gt;</b><span>MovieBox search → trailer</span></div>
@@ -241,6 +288,24 @@ details.adm{margin-top:18px;color:var(--mut);font-size:13px}details.adm summary{
   <footer>© SHAGGY MOVIE BOT • DEV BY NETHUM AKASH</footer>
 </div>
 
+<script>
+/* 🎨 theme picker */
+(function(){
+var T=[['amber','Amber',['#ffb43a','#24163d','#170d2a'],'#170d2a'],['crystal','Crystal',['#8b7bff','#5fe3ff','#e6f6ff'],'#05070f'],['emerald','Emerald',['#34d399','#0f2a26','#07181a'],'#07181a'],['rose','Rose',['#ff6b8b','#2a1020','#1a0a14'],'#1a0a14'],['ocean','Ocean',['#38bdf8','#0f2038','#08111f'],'#08111f']];
+var root=document.documentElement,o=document.getElementById('thmO'),w=document.getElementById('thm'),b=document.getElementById('thmB'),meta=document.querySelector('meta[name=theme-color]');
+function cur(){return root.getAttribute('data-theme')||'amber'}
+function apply(k,save){var t=T.filter(function(x){return x[0]===k})[0]||T[0];root.setAttribute('data-theme',t[0]);if(meta)meta.setAttribute('content',t[3]);
+ if(save){try{localStorage.setItem('mv.theme',t[0])}catch(e){}}
+ [].forEach.call(o.children,function(el){el.setAttribute('aria-pressed',el.getAttribute('data-k')===t[0])})}
+o.innerHTML=T.map(function(t){return '<button type="button" class="opt" data-k="'+t[0]+'" aria-pressed="false"><span class="sw3">'+t[2].map(function(c){return '<i style="background:'+c+'"></i>'}).join('')+'</span>'+t[1]+'</button>'}).join('');
+o.addEventListener('click',function(e){var x=e.target.closest('.opt');if(x)apply(x.getAttribute('data-k'),true)});
+function tog(v){w.classList.toggle('open',v);b.setAttribute('aria-expanded',v)}
+b.addEventListener('click',function(e){e.stopPropagation();tog(!w.classList.contains('open'))});
+document.addEventListener('click',function(e){if(!w.contains(e.target))tog(false)});
+document.addEventListener('keydown',function(e){if(e.key==='Escape')tog(false)});
+apply(cur(),false);
+})();
+</script>
 <script>
 var $=function(i){return document.getElementById(i)};
 function esc(s){return String(s).replace(/[&<>"']/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]})}
@@ -474,100 +539,6 @@ function refresh(){
 }
 refresh();setInterval(refresh,5000);
 </script>
-<script>
-/* ---------- crystal ball: faceted 3D gem sphere, one full 360° turn every 28 s ---------- */
-(function(){
-  var cv=document.getElementById('crystal'),g=cv.getContext('2d');
-  var reduce=window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  var W=0,H=0,D=1,TURN=28;                                  // seconds per 360° rotation
-  function size(){D=Math.min(window.devicePixelRatio||1,2);W=window.innerWidth;H=window.innerHeight;
-    cv.width=Math.round(W*D);cv.height=Math.round(H*D);cv.style.width=W+'px';cv.style.height=H+'px';g.setTransform(D,0,0,D,0,0)}
-  function nrm(v){var l=Math.sqrt(v[0]*v[0]+v[1]*v[1]+v[2]*v[2])||1;return[v[0]/l,v[1]/l,v[2]/l]}
-  function sub(m){var v=m.v.slice(),f=[],c={};
-    function mid(a,b){var k=a<b?a+'_'+b:b+'_'+a;if(c[k]!==undefined)return c[k];
-      v.push(nrm([(v[a][0]+v[b][0])/2,(v[a][1]+v[b][1])/2,(v[a][2]+v[b][2])/2]));return(c[k]=v.length-1)}
-    m.f.forEach(function(t){var a=mid(t[0],t[1]),b=mid(t[1],t[2]),d=mid(t[2],t[0]);f.push([t[0],a,d],[t[1],b,a],[t[2],d,b],[a,b,d])});
-    return{v:v,f:f}}
-  function ico(n,jit){
-    var t=(1+Math.sqrt(5))/2;
-    var m={v:[[-1,t,0],[1,t,0],[-1,-t,0],[1,-t,0],[0,-1,t],[0,1,t],[0,-1,-t],[0,1,-t],[t,0,-1],[t,0,1],[-t,0,-1],[-t,0,1]].map(nrm),
-      f:[[0,11,5],[0,5,1],[0,1,7],[0,7,10],[0,10,11],[1,5,9],[5,11,4],[11,10,2],[10,7,6],[7,1,8],[3,9,4],[3,4,2],[3,2,6],[3,6,8],[3,8,9],[4,9,5],[2,4,11],[6,2,10],[8,6,7],[9,8,1]]};
-    for(var i=0;i<n;i++)m=sub(m);
-    // tiny deterministic radius jitter = cut-gem irregularity
-    m.v=m.v.map(function(p,i){var r=1+jit*Math.sin(i*12.9898)*Math.cos(i*4.1414);return[p[0]*r,p[1]*r,p[2]*r]});
-    return m}
-  var OUT=ico(1,.055),CORE=ico(0,0);
-  var L=nrm([-.55,.75,.65]);
-  var px=0,py=0,tx=0,ty=0;
-  window.addEventListener('pointermove',function(e){tx=(e.clientX/W-.5);ty=(e.clientY/H-.5)},{passive:true});
 
-  function xf(p,ay,ax){                                      // rotate Y (spin) then X (tilt)
-    var c=Math.cos(ay),s=Math.sin(ay),x=p[0]*c+p[2]*s,z=-p[0]*s+p[2]*c,y=p[1];
-    c=Math.cos(ax);s=Math.sin(ax);var y2=y*c-z*s,z2=y*s+z*c;return[x,y2,z2]}
-  function faces(m,sc,ay,ax,cx,cy,R){
-    var P=m.v.map(function(p){var q=xf([p[0]*sc,p[1]*sc,p[2]*sc],ay,ax),k=3.4/(3.4-q[2]);return{x:cx+q[0]*R*k,y:cy-q[1]*R*k,z:q[2]}});
-    return m.f.map(function(t){
-      var a=P[t[0]],b=P[t[1]],c=P[t[2]];
-      var A=xf(m.v[t[0]],ay,ax),B=xf(m.v[t[1]],ay,ax),C=xf(m.v[t[2]],ay,ax);
-      var u=[B[0]-A[0],B[1]-A[1],B[2]-A[2]],w=[C[0]-A[0],C[1]-A[1],C[2]-A[2]];
-      var n=nrm([u[1]*w[2]-u[2]*w[1],u[2]*w[0]-u[0]*w[2],u[0]*w[1]-u[1]*w[0]]);
-      var ce=[A[0]+B[0]+C[0],A[1]+B[1]+C[1],A[2]+B[2]+C[2]];
-      if(n[0]*ce[0]+n[1]*ce[1]+n[2]*ce[2]<0)n=[-n[0],-n[1],-n[2]];   // always point outward
-      return{a:a,b:b,c:c,n:n,z:(a.z+b.z+c.z)/3}})}
-  function tri(f){g.beginPath();g.moveTo(f.a.x,f.a.y);g.lineTo(f.b.x,f.b.y);g.lineTo(f.c.x,f.c.y);g.closePath()}
-  function mix(a,b,t){return[a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t]}
-
-  function draw(t){
-    px+=(tx-px)*.05;py+=(ty-py)*.05;
-    g.clearRect(0,0,W,H);
-    var R=Math.min(W*.58,Math.min(W,H)*.33),cx=W/2,cy=Math.min(H*.40,H/2),
-        ay=reduce?.7:(t/1000)*(Math.PI*2/TURN)+px*.5,ax=.42+py*.35;
-
-    // halo behind the ball
-    var h=g.createRadialGradient(cx,cy,R*.25,cx,cy,R*1.7);
-    h.addColorStop(0,'rgba(120,110,255,.30)');h.addColorStop(.5,'rgba(60,200,255,.10)');h.addColorStop(1,'rgba(0,0,0,0)');
-    g.fillStyle=h;g.fillRect(0,0,W,H);
-
-    var VIO=[139,123,255],CYA=[95,227,255],WHT=[255,255,255];
-    var fo=faces(OUT,1,ay,ax,cx,cy,R);
-
-    // 1) far side of the crystal (seen through the glass)
-    g.lineJoin='round';g.lineWidth=1;
-    fo.filter(function(f){return f.n[2]<=0}).sort(function(a,b){return a.z-b.z}).forEach(function(f){
-      tri(f);g.fillStyle='rgba(80,70,200,'+(.05+.05*(1-Math.abs(f.n[2])))+')';g.fill();
-      g.strokeStyle='rgba(150,190,255,.14)';g.stroke()});
-
-    // 2) inner core spinning the other way (refraction depth)
-    var fc=faces(CORE,.5,-ay*1.7,ax*.6,cx,cy,R);
-    g.globalCompositeOperation='lighter';
-    fc.sort(function(a,b){return a.z-b.z}).forEach(function(f){
-      var d=Math.max(0,f.n[0]*L[0]+f.n[1]*L[1]+f.n[2]*L[2]),col=mix(VIO,CYA,d);
-      tri(f);g.fillStyle='rgba('+col.map(Math.round).join(',')+','+(.07+.20*d)+')';g.fill();
-      g.strokeStyle='rgba(190,235,255,'+(.22+.3*d)+')';g.stroke()});
-    g.globalCompositeOperation='source-over';
-
-    // 3) near side: glassy facets, light + specular + bright rims
-    fo.filter(function(f){return f.n[2]>0}).sort(function(a,b){return a.z-b.z}).forEach(function(f){
-      var d=Math.max(0,f.n[0]*L[0]+f.n[1]*L[1]+f.n[2]*L[2]),rim=1-f.n[2],
-          spec=Math.pow(d,10),col=mix(mix(VIO,CYA,f.n[1]*.5+.5),WHT,Math.min(1,spec*.9));
-      tri(f);g.fillStyle='rgba('+col.map(Math.round).join(',')+','+Math.min(.5,.07+.16*d+.12*rim+.3*spec)+')';g.fill();
-      g.strokeStyle='rgba(215,242,255,'+(.16+.3*d+.16*rim)+')';g.lineWidth=1;g.stroke()});
-
-    // 4) sparkles on the brightest near vertices
-    OUT.v.forEach(function(p,i){
-      var q=xf(p,ay,ax);if(q[2]<.25)return;
-      var s=Math.max(0,q[0]*L[0]+q[1]*L[1]+q[2]*L[2]);if(s<.9)return;
-      var k=3.4/(3.4-q[2]),x=cx+q[0]*R*k,y=cy-q[1]*R*k,r=(s-.9)*10*R*.05+2;
-      g.fillStyle='rgba(255,255,255,.9)';g.beginPath();g.moveTo(x,y-r*2);g.lineTo(x+r*.35,y-r*.35);g.lineTo(x+r*2,y);g.lineTo(x+r*.35,y+r*.35);g.lineTo(x,y+r*2);g.lineTo(x-r*.35,y+r*.35);g.lineTo(x-r*2,y);g.lineTo(x-r*.35,y-r*.35);g.closePath();g.fill()});
-  }
-
-  var raf=0;
-  function loop(t){draw(t);raf=requestAnimationFrame(loop)}
-  function start(){cancelAnimationFrame(raf);if(reduce){draw(0)}else{raf=requestAnimationFrame(loop)}}
-  window.addEventListener('resize',function(){size();if(reduce)draw(0)});
-  document.addEventListener('visibilitychange',function(){if(document.hidden)cancelAnimationFrame(raf);else start()});
-  size();start();
-})();
-</script>
 </body>
 </html>
