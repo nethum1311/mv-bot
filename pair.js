@@ -12,6 +12,7 @@ import { pipeline } from 'node:stream/promises';
 import axios from 'axios';
 import pino from 'pino';
 import dotenv from 'dotenv';
+import { handleSocial } from './social.js';
 
 dotenv.config();
 
@@ -67,6 +68,10 @@ const SUPUN_KEY = process.env.SUPUN_API_KEY || '';
 // APK search path + shape verified from your snippet (query + page -> result.items). The info path below is still a guess - override in .env if needed
 const APK_SEARCH_PATH = process.env.APK_SEARCH_PATH || 'search/apkmody/search';
 const APK_INFO_PATH = process.env.APK_INFO_PATH || 'download/apkmody/dl';
+
+// Shaggy API (.cine / .cinesubz + Shaggy AI) - key lives in .env (SHAGGY_API_KEY)
+const SHAGGY_PROXY = (process.env.SHAGGY_API_BASE || 'https://free.shaggytech.online/api/proxy').replace(/\/+$/, '');
+const SHAGGY_KEY = process.env.SHAGGY_API_KEY || 'shaggy_f35a93b9d87b4ce79e8c061a2e8805c7';
 
 const SESS_DIR = path.resolve('./sessions');
 const TMP_DIR = path.resolve('./temp');
@@ -374,6 +379,7 @@ const SETTING_DEFS = [
   { key: 'STATUS_LIKE', cmd: 'autolike', group: 'Status', label: 'Auto Status Like', desc: 'React to statuses with a random emoji', def: true },
   { key: 'WELCOME', cmd: 'welcome', group: 'Groups', label: 'Welcome / Goodbye', desc: 'Greet members who join or leave a group', def: false },
   { key: 'AUTO_READ', cmd: 'autoread', group: 'Chat', label: 'Auto Read', desc: 'Mark incoming messages as read (blue ticks)', def: false },
+  { key: 'SHAGGY_AI', cmd: 'shaggyai', group: 'Chat', label: 'Shaggy AI replies', desc: 'Reply in Sinhala when someone says "shaggy"', def: true },
   { key: 'AUTO_REACT', cmd: 'autoreact', group: 'Chat', label: 'Auto React', desc: 'React to incoming messages with a random emoji', def: false },
   { key: 'AUTO_TYPING', cmd: 'autotyping', group: 'Chat', label: 'Fake Typing', desc: 'Show "typing…" while a command runs', def: false, warn: 'Makes the number look online' },
   { key: 'AUTO_RECORDING', cmd: 'autorecording', group: 'Chat', label: 'Fake Recording', desc: 'Show "recording…" while a command runs', def: false, warn: 'Makes the number look online' },
@@ -386,6 +392,7 @@ const SETTING_DEFS = [
   { key: 'DL_LITE', cmd: 'litedl', group: 'Downloaders', label: 'LiteAPKs (.lite)', desc: 'Search & download mod APKs from LiteAPKs', def: true },
   { key: 'DL_SONG', cmd: 'songdl', group: 'Downloaders', label: 'Songs (.song)', desc: 'Search YouTube & download songs as MP3', def: true },
   { key: 'DL_SC', cmd: 'scdl', group: 'Downloaders', label: 'SinhalaCartoons (.sc)', desc: 'Search & download cartoons / movies / episodes from SinhalaCartoons', def: true },
+  { key: 'DL_CINE', cmd: 'cinedl', group: 'Downloaders', label: 'CineSubz Shaggy (.cine)', desc: 'Search & download CineSubz movies / TV with the Shaggy API', def: true },
   { key: 'DL_BOOK', cmd: 'bookdl', group: 'Downloaders', label: 'Books (.book)', desc: 'Search & download romantic books (PDF / EPUB)', def: true },
   ...Object.entries(SOURCES).map(([id, x]) => ({ key: `SRC_${id}`, cmd: `src_${id}`, group: 'Movie sources', label: x.label, desc: `Search & download from ${x.label}`, def: true })),
 ];
@@ -467,6 +474,7 @@ async function backupSession(number) {
   } catch (e) { console.error(`[${number}] session backup failed:`, e?.message); }
 }
 async function deleteSessionBackup(number) {
+  clearTimeout(pendingSave.get(number)); pendingSave.delete(number);
   if (!authCol) return;
   await authCol.deleteMany({ number }).catch(() => {});
   for (const k of [...authMtimes.keys()]) if (k.startsWith(`${number}/`)) authMtimes.delete(k);
@@ -509,9 +517,16 @@ async function loadSettings(n) {
   if (mongoCol && saved && !fromDb) saveSettings(n, settings);   // migrate old file settings into the database
   return settings;
 }
-async function saveSettings(n, s) {
+// memory eka wahama update wenawa; DB/file write eka background eke (debounce) wenawa
+const pendingSave = new Map();
+function saveSettings(n, s) {
+  clearTimeout(pendingSave.get(n));
+  pendingSave.set(n, setTimeout(() => { pendingSave.delete(n); persistSettings(n, s).catch(e => console.error(`[${n}] save failed:`, e?.message)); }, 400));
+  return Promise.resolve();
+}
+async function persistSettings(n, s) {
   if (mongoCol) await mongoCol.updateOne({ _id: n }, { $set: { settings: s, updated: new Date() } }, { upsert: true }).catch(e => console.error(`[${n}] mongo save failed:`, e?.message));
-  await fs.ensureDir(sessionDir(n)).then(() => fs.writeJson(path.join(sessionDir(n), 'bot-settings.json'), s)).catch(() => {});
+  await fs.pathExists(sessionDir(n)).then(ok => ok && fs.writeJson(path.join(sessionDir(n), 'bot-settings.json'), s)).catch(() => {});
 }
 
 // ------------------------------------------------------------
@@ -574,7 +589,7 @@ const mCmd = (c, d) => `➤ *${PREFIX}${c}*${d ? `\n_${d}_` : ''}`;
 const mState = (ctx, groups) => SETTING_DEFS.filter(d => groups.includes(d.group)).map(d => `${ctx.settings[d.key] ? '✅' : '❌'} *${d.label}*\n_${PREFIX}${d.cmd} on/off_`);
 const MENU_CATS = [
   { icon: '🎥', name: 'Movies & TV', sub: 'search · send · movie group', build: ctx => mBox('🎥 *MOVIES & TV*', [
-    mCmd('movie <name>', 'Search every source at once'), mCmd('m <name>', 'Short for .movie'), '',
+    mCmd('movie <name>', 'Search every source at once'), mCmd('cine <name>', 'CineSubz (Shaggy API): movies + TV, season / episode / quality'), mCmd('m <name>', 'Short for .movie'), '',
     '*Single source*', ...Object.values(SOURCES).map(x => `➤ *${PREFIX}${x.cmds[1]}* <name>  _${x.label}_`), mCmd('dz <name>', 'DubZoneLK (movies + series)'), mCmd('cz <name>', 'CineSubz (movies + TV, season & episode)'), mCmd('dm <name>', 'DinkaMovies (movies + series)'), '',
     '*Owner · movie group*', mCmd('moviesend <group link>', 'Set your movie group'), mCmd('send <name>', 'Poster post + file straight to the group'),
     mCmd('sendmovie <link> <name>', 'DubZoneLK → CineSubz full movie, else MovieBox trailer'),
@@ -586,7 +601,7 @@ const MENU_CATS = [
   { icon: '🛡️', name: 'Protection', sub: 'anti delete · edit · call · link', build: ctx => mBox('🛡️ *PROTECTION*', [...mState(ctx, ['Protection', 'Groups']), '', mCmd('vv', 'Reply to a view-once message (owner)')]) },
   { icon: '📡', name: 'Status & Chat', sub: 'auto view · like · react', build: ctx => mBox('📡 *STATUS & CHAT*', [...mState(ctx, ['Status', 'Chat']), '', `💡 _Status emojis: ${PREFIX}setting → Text & Branding_`]) },
   { icon: '🧰', name: 'Tools', sub: 'alive · ping · react · panel', build: ctx => mBox('🧰 *TOOLS*', [
-    mCmd('menu', 'This menu'), mCmd('pair <number>', 'Get a pairing code (link another number)'), mCmd('alive  /  ping', 'Speed + uptime'), mCmd('react <channel url> <emojis>', 'Channel reactions (owner)'), mCmd('panel', 'Get a web panel login key (owner)'),
+    mCmd('menu', 'This menu'), mCmd('shaggy …', 'Say "shaggy" + anything: Sinhala AI reply'), mCmd('pair <number>', 'Get a pairing code (link another number)'), mCmd('alive  /  ping', 'Speed + uptime'), mCmd('react <channel url> <emojis>', 'Channel reactions (owner)'), mCmd('panel', 'Get a web panel login key (owner)'),
   ]) },
   { icon: '⚙️', name: 'Settings', sub: 'number menu · web panel', build: ctx => mBox('⚙️ *SETTINGS (owner)*', [
     mCmd('setting', 'Number-reply menu: switches + bot name, footers, caption'), '', ...mState(ctx, ['Mode']), '',
@@ -2395,6 +2410,28 @@ async function onMessage(ctx, msg, type) {
     }
   }
 
+  // ----- 🧠 SHAGGY MENTION -> 100% Sinhala AI reply -----
+  if (p.text && !p.text.startsWith(PREFIX) && /shaggy/i.test(p.text) && !msg.key.fromMe && ctx.settings.SHAGGY_AI !== false) {
+    const last = (ctx.aiLast ||= new Map());
+    if (Date.now() - (last.get(chat) || 0) > 6000) {                // 6s per chat: no spam loops
+      last.set(chat, Date.now());
+      if (last.size > 300) last.delete(last.keys().next().value);
+      try {
+        const userMsg = p.text.trim().slice(0, 500);
+        const prompt = `ඔබ "SHAGGY" නම් සුහදශීලී ශ්‍රී ලාංකික WhatsApp සහායකයා. ඔබ නිරන්තරයෙන්ම පිළිතුරු දිය යුත්තේ 100% පිරිසිදු සිංහල භාෂාවෙන් පමණි (සිංහල අකුරු). කිසිම විටෙක ඉංග්‍රීසි, දෙමළ හෝ වෙනත් භාෂාවකින් පිළිතුරු දෙන්න එපා. කෙටියෙන්, සුහදශීලීව, ප්‍රයෝජනවත් ලෙස පිළිතුරු දෙන්න. පරිශීලකයාගේ පණිවිඩය: "${userMsg}"`;
+        const aiRes = await web.get(`${SHAGGY_PROXY}/v1/ai/chat`, { params: { q: prompt, api_key: SHAGGY_KEY }, timeout: 30000 });
+        const aiReply = aiRes.data?.result?.result || aiRes.data?.result;
+        if (aiReply && typeof aiReply === 'string') {
+          await sock.sendMessage(chat, { text: aiReply }, { quoted: msg });
+          console.log(`🧠 Shaggy AI replied in ${numOf(chat)}`);
+        }
+      } catch (aiErr) {
+        console.error('Shaggy AI listener error:', aiErr.message);
+      }
+    }
+    return;
+  }
+
   // ----- commands -----
   if (!p.text.startsWith(PREFIX)) return;
   const [cmdRaw, ...args] = p.text.slice(PREFIX.length).trim().split(/\s+/);
@@ -2447,6 +2484,10 @@ async function onMessage(ctx, msg, type) {
     }).catch(() => {});
   }
 
+  if (['cinesubz', 'cine', 'cinesub', 'cinesubz2'].includes(cmd)) {
+    if (ctx.settings.DL_CINE === false) return reply({ text: `🚫 .cine owner disable karala thiyenne.${foot(ctx)}` });
+    return cmdCineShaggy(ctx, chat, msg, args);
+  }
   if (['movie', 'm', 'mv', 'film', 'tv'].includes(cmd)) return cmdMovie(ctx, chat, msg, args.join(' '), ALL_SOURCES);
   if (SOURCE_BY_CMD[cmd]) return cmdMovie(ctx, chat, msg, args.join(' '), [SOURCE_BY_CMD[cmd]]);
 
@@ -2503,6 +2544,7 @@ async function onMessage(ctx, msg, type) {
     if (ctx.settings.DL_LITE === false) return reply({ text: `🚫 .lite owner disable karala thiyenne.${foot(ctx)}` });
     return cmdLite(ctx, chat, msg, args.join(' '));
   }
+  if (['tt', 'tiktok', 'tts', 'fb', 'facebook'].includes(cmd)) return handleSocial(sock, chat, msg, cmd, args.join(' ').trim(), foot(ctx));
   if (cmd === 'pair') return cmdPair(ctx, chat, msg, args, isOwner, sender);
   if (cmd === 'book') {
     if (ctx.settings.DL_BOOK === false) return reply({ text: `🚫 .book owner disable karala thiyenne.${foot(ctx)}` });
@@ -2524,6 +2566,455 @@ async function onMessage(ctx, msg, type) {
     await saveSettings(ctx.number, ctx.settings);
     return reply({ text: `⚙️ *${TOGGLE_NAMES[key]}* → ${ctx.settings[key] ? '✅ ON' : '❌ OFF'}${foot(ctx)}` });
   }
+}
+
+// ============================================================
+//  🛠️ HELPERS (Shaggy / CineSubz)
+// ============================================================
+
+// 💾 Save config updates for a paired number (settings live in ctx.settings -> MongoDB / file)
+async function saveUserConfig(number, updates) {
+  const n = String(number).replace(/[^0-9]/g, '');
+  try {
+    const ctx = sessions.get(n);
+    if (!ctx) return false;
+    Object.assign(ctx.settings, updates);
+    await saveSettings(n, ctx.settings);
+    return true;
+  } catch (e) {
+    console.error('saveUserConfig:', e.message);
+    return false;
+  }
+}
+
+// "1.4 GB" / "700 MB" -> MB
+const parseSizeMB = s => {
+  if (!s) return 0;
+  const m = s.toString().toUpperCase().replace(/\s/g, '').match(/([\d.]+)(GB|MB|KB)/);
+  if (!m) return 0;
+  const v = parseFloat(m[1]);
+  return m[2] === 'GB' ? v * 1024 : m[2] === 'MB' ? v : 0;
+};
+
+// box style used by the Shaggy commands: ❌ ERROR / NO RESULTS ...
+const formatMessage = (title, content, footer) =>
+  `╭━━━〔 *${String(title || '').replace(/\*/g, '').trim()}* 〕━━━╮\n\n${String(content || '').trim()}\n\n> ${footer || `${BOT_NAME} • DEV BY ${DEV}`}`;
+
+// 📥 Server-side downloader with progress
+async function downloadToServer(url, dest, onProgress) {
+  await fs.ensureDir(path.dirname(dest));
+  const writer = fs.createWriteStream(dest);
+  let res;
+  try {
+    res = await axios({
+      url, method: 'GET', responseType: 'stream', timeout: 0, maxRedirects: 10,
+      maxContentLength: Infinity, maxBodyLength: Infinity,
+      headers: { 'User-Agent': UA, Accept: '*/*', Referer: 'https://cinesubz.net/' },
+    });
+  } catch (e) { writer.destroy(); await fs.remove(dest).catch(() => {}); throw e; }
+
+  const total = parseInt(res.headers['content-length'] || '0');
+  let downloaded = 0, lastPct = -1;
+  res.data.on('data', chunk => {
+    downloaded += chunk.length;
+    if (total > 0 && onProgress) {
+      const pct = Math.floor((downloaded / total) * 100);
+      if (pct >= lastPct + 20) { lastPct = pct; onProgress(pct); }
+    }
+  });
+  res.data.pipe(writer);
+  try {
+    await new Promise((resolve, reject) => {
+      writer.on('finish', resolve);
+      writer.on('error', reject);
+      res.data.on('error', reject);
+    });
+  } catch (e) { writer.destroy(); await fs.remove(dest).catch(() => {}); throw e; }
+
+  const stats = await fs.stat(dest);
+  if (stats.size < 1024 * 50) {
+    await fs.remove(dest).catch(() => {});
+    throw new Error(`File too small (${(stats.size / 1024).toFixed(1)} KB) - probably error page`);
+  }
+  return stats;
+}
+
+// 🧹 Cleanup tmp folders on startup
+setTimeout(async () => {
+  try {
+    await fs.remove('./tmp_cine');
+    await fs.remove('./tmp_gdl');
+    await fs.remove('./tmp_pv2');
+    console.log('🧹 Temp folders cleaned');
+  } catch { /* ignore */ }
+}, 3000).unref();
+
+// ------------------------------------------------------------
+//  🎬 CINESUBZ (Shaggy API)  .cinesubz / .cine / .cinesub / .cinesubz2
+//  search -> pick (reply number) -> season / episode (TV) -> quality -> downloaded to the server -> sent as a file
+// ------------------------------------------------------------
+async function cmdCineShaggy(ctx, chat, msg, args) {
+  const socket = ctx.sock, sender = chat;
+  const FT = ctx.settings.FOOTER || `${botName(ctx)} • DEV BY ${DEV}`;
+  const posterOr = u => (u ? { url: u } : logoContent());
+      if (!args.length) {
+          await socket.sendMessage(sender, {
+              image: logoContent(),
+              caption: formatMessage(
+                  '❌ ERROR',
+                  '*කරුණාකර චිත්‍රපටයේ හෝ TV series එකේ නම ලබා දෙන්න!*\n*උදා:* `.cinesubz spider`',
+                  FT
+              )
+          }, { quoted: msg });
+          return;
+      }
+
+      const q = args.join(' ');
+      const BASE = SHAGGY_PROXY;
+      const KEY = SHAGGY_KEY;
+      const TMP = './tmp_cine';
+
+      // 🧹 Listener cleanup manager
+      let listeners = [];
+      let timeouts = [];
+      const clearAll = () => {
+          listeners.forEach(h => { try { socket.ev.off('messages.upsert', h); } catch {} });
+          timeouts.forEach(t => clearTimeout(t));
+          listeners = [];
+          timeouts = [];
+      };
+      const addListener = (h) => {
+          listeners.push(h);
+          socket.ev.on('messages.upsert', h);
+      };
+
+      // 📥 Common: fetch direct link + send file
+      const fetchAndSend = async (selUrl, meta, replyMek) => {
+          try {
+              await socket.sendMessage(sender, { react: { text: '📥', key: replyMek.key } });
+              await socket.sendMessage(sender, { text: '⏳ 𝙍𝙚𝙨𝙤𝙡𝙫𝙞𝙣𝙜 𝙙𝙞𝙧𝙚𝙘𝙩 𝙡𝙞𝙣𝙠...' }, { quoted: replyMek });
+
+              const dRes = await axios.get(`${BASE}/v1/cine/dl`, {
+                  params: { url: selUrl, api_key: KEY }, timeout: 60000
+              });
+              const d = dRes.data;
+
+              let directUrl = d.direct_url || d.data?.direct_url;
+              if (!directUrl && Array.isArray(d.data?.download)) {
+                  const r2 = d.data.download.find(x => x.server === 'direct_r2') || d.data.download[0];
+                  directUrl = r2?.url;
+              }
+              if (!directUrl) throw new Error('Direct link නෑ');
+
+              const fname = d.filename || `${meta.title}.mp4`;
+              const sizeMB = parseSizeMB(d.size);
+
+              // ⚠️ 2GB+ → link only
+              if (sizeMB > 2000) {
+                  return socket.sendMessage(sender, {
+                      text: `⚠️ *File එක 2GB ඉක්මවයි!*\n\n${meta.icon} ${meta.title}\n${meta.extra || ''}\n📦 ${d.size}\n\n🔗 *Direct Link:*\n${directUrl}\n\n_IDM එකෙන් download කරන්න._\n> ${FT}`
+                  }, { quoted: replyMek });
+              }
+
+              // ⬇️ Server එකට download
+              await fs.ensureDir(TMP);
+              const lf = path.join(TMP, `cine_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.mp4`);
+              await dlSem.acquire();          // shared limit: MAX_PARALLEL_DL
+              let semHeld = true;
+              const freeSem = () => { if (semHeld) { semHeld = false; dlSem.release(); } };
+              try {
+
+              await socket.sendMessage(sender, { text: `📥 *Download කරමින්...* (0%)` }, { quoted: replyMek });
+
+              let lastPctMsg = 0;
+              const stats = await downloadToServer(directUrl, lf, (pct) => {
+                  if (pct >= lastPctMsg + 25) {
+                      lastPctMsg = pct;
+                      socket.sendMessage(sender, { text: `📥 *Download කරමින්...* (${pct}%)` }).catch(() => {});
+                  }
+              });
+
+              const realMB = (stats.size / 1024 / 1024).toFixed(1);
+
+              // ⬆️ Local file එකෙන් send
+              await socket.sendMessage(sender, {
+                  document: { url: lf },
+                  mimetype: 'video/mp4',
+                  fileName: fname,
+                  caption: `✅ *CINESUBZ*\n\n${meta.icon} ${meta.title}\n${meta.extra || ''}\n📦 ${realMB} MB\n> ${FT}`
+              }, { quoted: replyMek });
+
+              await fs.remove(lf).catch(() => {});
+              await socket.sendMessage(sender, { react: { text: '✅', key: replyMek.key } });
+              } finally { freeSem(); fs.remove(lf).catch(() => {}); }
+
+          } catch (e) {
+              console.error('CineSubz download error:', e.message);
+              await socket.sendMessage(sender, {
+                  text: `❌ දෝෂයක්: ${e.message}\n\n🔗 *Fallback:*\n${selUrl}`
+              }, { quoted: replyMek });
+          }
+      };
+
+      try {
+          await socket.sendMessage(sender, { text: '🔍 𝙎𝙚𝙖𝙧𝙘𝙝𝙞𝙣𝙜 𝘾𝙞𝙣𝙚𝙎𝙪𝙗𝙯...' }, { quoted: msg });
+
+          // ═══ SEARCH ═══
+          const sRes = await axios.get(`${BASE}/v1/cine/search`, {
+              params: { q, api_key: KEY }, timeout: 30000
+          });
+          const list = (sRes.data?.results || []).slice(0, 20);
+
+          if (!list.length) {
+              await socket.sendMessage(sender, {
+                  image: logoContent(),
+                  caption: formatMessage(
+                      '❌ NO RESULTS',
+                      `*"${q}" සඳහා ප්‍රතිඵල හමු නොවීය!*`,
+                      FT
+                  )
+              }, { quoted: msg });
+              return;
+          }
+
+          let lt = `🎬 *CINESUBZ : _${q}_*\n╭──────●➤\n*🔢 ʀᴇᴘʟʏ ɴᴜᴍʙᴇʀ*\n╰──────────●➤\n\n`;
+          list.forEach((it, i) => {
+              const ic = it.type === 'tvshow' ? '📺' : '🎥';
+              lt += `*${ic} ${i + 1}.* ${it.title}\n`;
+              lt += `    ↳ _${it.year || 'N/A'} • ${it.quality || it.rating || 'N/A'}_\n`;
+          });
+          lt += `\n> ${FT}`;
+
+          const sMsg = await socket.sendMessage(sender, {
+              image: posterOr(list[0].poster),
+              caption: lt
+          }, { quoted: msg });
+          const sID = sMsg.key.id;
+
+          timeouts.push(setTimeout(clearAll, 300000)); // 5min
+
+          // ═══ USER PICKS RESULT ═══
+          const onSelect = async ({ messages }) => {
+              const m = messages?.[0];
+              if (!m?.message || m.key.remoteJid !== sender) return;
+              const t = (m.message.conversation || m.message.extendedTextMessage?.text || '').trim();
+              if (m.message.extendedTextMessage?.contextInfo?.stanzaId !== sID) return;
+
+              const idx = parseInt(t) - 1;
+              if (isNaN(idx) || idx < 0 || idx >= list.length) {
+                  return socket.sendMessage(sender, { text: `❌ 1-${list.length} අතර අංකයක් දෙන්න!` }, { quoted: m });
+              }
+
+              socket.ev.off('messages.upsert', onSelect);
+              const chosen = list[idx];
+              const isTv = chosen.type === 'tvshow';
+
+              await socket.sendMessage(sender, { text: '⏳ 𝙁𝙚𝙩𝙘𝙝𝙞𝙣𝙜 𝙙𝙚𝙩𝙖𝙞𝙡𝙨...' }, { quoted: m });
+
+              try {
+                  // ═══════════════════════════════════════
+                  // 📺 TV SHOW FLOW
+                  // ═══════════════════════════════════════
+                  if (isTv) {
+                      const tvRes = await axios.get(`${BASE}/v1/cine/tvshow`, {
+                          params: { url: chosen.url, api_key: KEY }, timeout: 60000
+                      });
+                      const info = tvRes.data?.data;
+                      if (!info || !info.seasons?.length) throw new Error('TV show details නෑ');
+
+                      let txt = `📺 *${info.title}*\n\n`;
+                      txt += `📅 *Year:* ${info.year || 'N/A'}\n`;
+                      txt += `⭐ *IMDb:* ${info.imdb_rating || info.rating || 'N/A'}\n`;
+                      if (info.genres?.length) txt += `🎭 *Genres:* ${info.genres.join(', ')}\n`;
+                      txt += `📀 *Seasons:* ${info.total_seasons || 0} | *Episodes:* ${info.total_episodes || 0}\n\n`;
+                      if (info.description) txt += `📖 _${info.description.substring(0, 200)}..._\n\n`;
+                      txt += `*╭──────●➤*\n*📀 SELECT SEASON*\n*╰──────────●➤*\n\n`;
+                      info.seasons.forEach((s, i) => {
+                          txt += `*${i + 1}.* Season ${s.season} — _${s.total_episodes} episodes_\n`;
+                      });
+                      txt += `\n> ${FT}`;
+
+                      const tvMsg = await socket.sendMessage(sender, {
+                          image: posterOr(info.poster || chosen.poster),
+                          caption: txt
+                      }, { quoted: m });
+                      const tvID = tvMsg.key.id;
+
+                      // ═══ PICK SEASON ═══
+                      const onSeason = async ({ messages: sm }) => {
+                          const smm = sm?.[0];
+                          if (!smm?.message || smm.key.remoteJid !== sender) return;
+                          const st = (smm.message.conversation || smm.message.extendedTextMessage?.text || '').trim();
+                          if (smm.message.extendedTextMessage?.contextInfo?.stanzaId !== tvID) return;
+
+                          const si = parseInt(st) - 1;
+                          if (isNaN(si) || si < 0 || si >= info.seasons.length) {
+                              return socket.sendMessage(sender, { text: `❌ 1-${info.seasons.length} අතර අංකයක් දෙන්න!` }, { quoted: smm });
+                          }
+
+                          socket.ev.off('messages.upsert', onSeason);
+                          const season = info.seasons[si];
+                          const eps = season.episodes || [];
+
+                          if (!eps.length) {
+                              return socket.sendMessage(sender, { text: '❌ මේ season එකේ episodes නෑ!' }, { quoted: smm });
+                          }
+
+                          let et = `📺 *${info.title}*\n📀 *Season ${season.season}*\n\n`;
+                          et += `*╭──────●➤*\n*🎞 SELECT EPISODE*\n*╰──────────●➤*\n\n`;
+                          eps.forEach((e, i) => {
+                              et += `*${i + 1}.* E${e.episode} — ${e.title}${e.date ? ` _(${e.date})_` : ''}\n`;
+                          });
+                          et += `\n> ${FT}`;
+
+                          const eMsg = await socket.sendMessage(sender, { text: et }, { quoted: smm });
+                          const eID = eMsg.key.id;
+
+                          // ═══ PICK EPISODE ═══
+                          const onEpisode = async ({ messages: em }) => {
+                              const emm = em?.[0];
+                              if (!emm?.message || emm.key.remoteJid !== sender) return;
+                              const et2 = (emm.message.conversation || emm.message.extendedTextMessage?.text || '').trim();
+                              if (emm.message.extendedTextMessage?.contextInfo?.stanzaId !== eID) return;
+
+                              const ei = parseInt(et2) - 1;
+                              if (isNaN(ei) || ei < 0 || ei >= eps.length) {
+                                  return socket.sendMessage(sender, { text: `❌ 1-${eps.length} අතර අංකයක් දෙන්න!` }, { quoted: emm });
+                              }
+
+                              socket.ev.off('messages.upsert', onEpisode);
+                              const ep = eps[ei];
+
+                              await socket.sendMessage(sender, { text: `⏳ E${ep.episode} 𝙙𝙚𝙩𝙖𝙞𝙡𝙨...` }, { quoted: emm });
+
+                              try {
+                                  const epRes = await axios.get(`${BASE}/v1/cine/episode`, {
+                                      params: { url: ep.url, api_key: KEY }, timeout: 60000
+                                  });
+                                  const epData = epRes.data?.data;
+                                  const links = epData?.download_links || [];
+                                  if (!links.length) throw new Error('Download links නෑ');
+
+                                  let qt = `📥 *${epData.title || `S${season.season}E${ep.episode}`}*\n\n`;
+                                  qt += `*╭──────●➤*\n*📊 SELECT QUALITY*\n*╰──────────●➤*\n\n`;
+                                  links.forEach((l, i) => {
+                                      qt += `*${i + 1}.* ${l.meta || l.type || 'Download'}\n`;
+                                  });
+                                  qt += `\n> ${FT}`;
+
+                                  const qMsg = await socket.sendMessage(sender, { text: qt }, { quoted: emm });
+                                  const qID = qMsg.key.id;
+
+                                  // ═══ PICK QUALITY → DOWNLOAD ═══
+                                  const onQuality = async ({ messages: qm }) => {
+                                      const qmm = qm?.[0];
+                                      if (!qmm?.message || qmm.key.remoteJid !== sender) return;
+                                      const qt2 = (qmm.message.conversation || qmm.message.extendedTextMessage?.text || '').trim();
+                                      if (qmm.message.extendedTextMessage?.contextInfo?.stanzaId !== qID) return;
+
+                                      const qi = parseInt(qt2) - 1;
+                                      if (isNaN(qi) || qi < 0 || qi >= links.length) {
+                                          return socket.sendMessage(sender, { text: `❌ 1-${links.length} අතර අංකයක් දෙන්න!` }, { quoted: qmm });
+                                      }
+
+                                      clearAll();
+                                      const sel = links[qi];
+
+                                      await fetchAndSend(sel.url, {
+                                          icon: '📺',
+                                          title: info.title,
+                                          extra: `📌 S${season.season}E${ep.episode} — ${ep.title}`
+                                      }, qmm);
+                                  };
+
+                                  addListener(onQuality);
+                                  timeouts.push(setTimeout(clearAll, 180000));
+                              } catch (e) {
+                                  await socket.sendMessage(sender, { text: `❌ ${e.message}` }, { quoted: emm });
+                              }
+                          };
+
+                          addListener(onEpisode);
+                          timeouts.push(setTimeout(clearAll, 180000));
+                      };
+
+                      addListener(onSeason);
+                  }
+
+                  // ═══════════════════════════════════════
+                  // 🎥 MOVIE FLOW
+                  // ═══════════════════════════════════════
+                  else {
+                      const mRes = await axios.get(`${BASE}/v1/cine/movie`, {
+                          params: { url: chosen.url, api_key: KEY }, timeout: 60000
+                      });
+                      const info = mRes.data?.data || mRes.data;
+                      const links = info?.download_links || [];
+                      if (!info || !links.length) throw new Error('Movie downloads නෑ');
+
+                      let txt = `🎬 *${info.title}*\n\n`;
+                      txt += `📅 *Year:* ${info.year || 'N/A'}\n`;
+                      txt += `⭐ *IMDb:* ${info.imdb_rating || info.rating || 'N/A'}\n`;
+                      txt += `⏱ *Duration:* ${info.duration || 'N/A'}\n`;
+                      txt += `🎞 *Quality:* ${info.quality || 'N/A'}\n`;
+                      if (info.genres?.length) txt += `🎭 *Genres:* ${info.genres.join(', ')}\n`;
+                      txt += `\n`;
+                      if (info.description) txt += `📖 _${info.description.substring(0, 250)}..._\n\n`;
+                      txt += `*╭──────●➤*\n*📥 SELECT QUALITY*\n*╰──────────●➤*\n\n`;
+                      links.forEach((l, i) => {
+                          txt += `*${i + 1}.* ${l.label || `${l.quality} • ${l.size} • ${l.language || ''}`}\n`;
+                      });
+                      txt += `\n> ${FT}`;
+
+                      const mMsg = await socket.sendMessage(sender, {
+                          image: posterOr(info.poster || chosen.poster),
+                          caption: txt
+                      }, { quoted: m });
+                      const mID = mMsg.key.id;
+
+                      // ═══ PICK QUALITY → DOWNLOAD ═══
+                      const onDownload = async ({ messages: dm }) => {
+                          const dmm = dm?.[0];
+                          if (!dmm?.message || dmm.key.remoteJid !== sender) return;
+                          const dt = (dmm.message.conversation || dmm.message.extendedTextMessage?.text || '').trim();
+                          if (dmm.message.extendedTextMessage?.contextInfo?.stanzaId !== mID) return;
+
+                          const di = parseInt(dt) - 1;
+                          if (isNaN(di) || di < 0 || di >= links.length) {
+                              return socket.sendMessage(sender, { text: `❌ 1-${links.length} අතර අංකයක් දෙන්න!` }, { quoted: dmm });
+                          }
+
+                          clearAll();
+                          const sel = links[di];
+
+                          await fetchAndSend(sel.url, {
+                              icon: '🎬',
+                              title: info.title,
+                              extra: `📌 ${sel.quality || 'HD'}`
+                          }, dmm);
+                      };
+
+                      addListener(onDownload);
+                  }
+              } catch (e) {
+                  clearAll();
+                  await socket.sendMessage(sender, { text: `❌ දෝෂයක්: ${e.message}` }, { quoted: m });
+              }
+          };
+
+          addListener(onSelect);
+
+      } catch (e) {
+          clearAll();
+          await socket.sendMessage(sender, {
+              image: logoContent(),
+              caption: formatMessage(
+                  '❌ ERROR',
+                  `*දෝෂයක් ඇතිවුණා:*\n${e.message}`,
+                  FT
+              )
+          }, { quoted: msg });
+      }
 }
 
 // ------------------------------------------------------------
